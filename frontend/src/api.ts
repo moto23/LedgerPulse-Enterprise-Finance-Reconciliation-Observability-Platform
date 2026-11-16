@@ -1,0 +1,244 @@
+export type DashboardSummary = {
+  runId: number | null;
+  totalOrders: number;
+  matchedCount: number;
+  exceptionCount: number;
+  totalOrderAmount: number;
+  totalPaidAmount: number;
+  totalMismatchAmount: number;
+  statusBreakdown: Record<string, number>;
+};
+
+export type ExceptionRow = {
+  id: number;
+  status: string;
+  orderId: string | null;
+  paymentId: string | null;
+  reason: string;
+  orderAmount: number | null;
+  paidAmount: number | null;
+  refundedAmount: number | null;
+  mismatchAmount: number | null;
+  currency: string | null;
+  expectedSettlementDate: string | null;
+  actualSettlementAt: string | null;
+  operationalStatus: string;
+  assignee: string | null;
+  operationsNote: string | null;
+  resolutionReason: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+};
+
+export type ExceptionPage = {
+  items: ExceptionRow[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+};
+
+export type ImportJob = {
+  id: number;
+  importType: string;
+  filename: string;
+  status: string;
+  rowsProcessed: number;
+  errorCount: number;
+  durationMs: number | null;
+  fileHash: string | null;
+  sourceBatchId: string | null;
+  idempotencyKey: string | null;
+  message: string;
+  createdAt: string;
+};
+
+export type ImportQualitySummary = {
+  recentJobCount: number;
+  completedJobCount: number;
+  failedJobCount: number;
+  rowsProcessed: number;
+  errorCount: number;
+  errorRate: number;
+  topErrorColumns: Array<{
+    columnName: string | null;
+    errorCount: number;
+  }>;
+};
+
+export type ReconciliationRun = {
+  id: number;
+  status: string;
+  startedAt: string;
+  finishedAt: string | null;
+  businessDate: string | null;
+  provider: string | null;
+  currency: string | null;
+  cutoffTimezone: string;
+  settlementGraceDays: number;
+  refundToleranceAmount: number;
+  totalOrders: number;
+  totalPayments: number;
+  matchedCount: number;
+  exceptionCount: number;
+  resultCount: number;
+  durationMs: number | null;
+  progressPercent: number;
+  cancelRequested: boolean;
+  errorMessage: string | null;
+  ruleVersion: string;
+  datasetSnapshot: string | null;
+  configHash: string | null;
+};
+
+export type ReconciliationRunRequest = {
+  businessDate?: string;
+  provider?: string;
+  currency?: string;
+  cutoffTimezone?: string;
+  settlementGraceDays?: number;
+  refundToleranceAmount?: number;
+};
+
+export type ExceptionWorkflowEvent = {
+  id: number;
+  resultId: number;
+  fromStatus: string | null;
+  toStatus: string | null;
+  assigneeBefore: string | null;
+  assigneeAfter: string | null;
+  note: string | null;
+  resolutionReason: string | null;
+  actor: string;
+  createdAt: string;
+};
+
+export type AuditLog = {
+  id: number;
+  actor: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  message: string;
+  createdAt: string;
+};
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
+const OPERATOR_ID = 'demo-ops-console';
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, options);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const message = body?.message ?? `Request failed with ${response.status}`;
+    throw new Error(message);
+  }
+  if (response.status === 204) {
+    return null as T;
+  }
+  return response.json() as Promise<T>;
+}
+
+export function getSummary(): Promise<DashboardSummary> {
+  return request('/api/dashboard/summary');
+}
+
+export function getExceptions(params: {
+  status?: string;
+  operationalStatus?: string;
+  search?: string;
+  page?: number;
+  size?: number;
+}): Promise<ExceptionPage> {
+  const searchParams = new URLSearchParams();
+  if (params.status) searchParams.set('status', params.status);
+  if (params.operationalStatus) searchParams.set('operationalStatus', params.operationalStatus);
+  if (params.search) searchParams.set('search', params.search);
+  searchParams.set('page', String(params.page ?? 0));
+  searchParams.set('size', String(params.size ?? 50));
+  return request(`/api/dashboard/exceptions?${searchParams.toString()}`);
+}
+
+export function exportExceptionsUrl(status?: string, search?: string, operationalStatus?: string): string {
+  const searchParams = new URLSearchParams();
+  if (status) searchParams.set('status', status);
+  if (operationalStatus) searchParams.set('operationalStatus', operationalStatus);
+  if (search) searchParams.set('search', search);
+  const query = searchParams.toString();
+  return `${API_BASE_URL}/api/dashboard/exceptions/export${query ? `?${query}` : ''}`;
+}
+
+export function getImportJobs(): Promise<ImportJob[]> {
+  return request('/api/imports');
+}
+
+export function getImportQuality(): Promise<ImportQualitySummary> {
+  return request('/api/imports/quality');
+}
+
+export function getLatestRun(): Promise<ReconciliationRun | null> {
+  return request('/api/reconciliation-runs/latest');
+}
+
+export function getRun(id: number): Promise<ReconciliationRun> {
+  return request(`/api/reconciliation-runs/${id}`);
+}
+
+export function getAuditLogs(): Promise<AuditLog[]> {
+  return request('/api/audit-logs');
+}
+
+export function runReconciliation(payload?: ReconciliationRunRequest): Promise<ReconciliationRun> {
+  return request('/api/reconciliation-runs', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Operator-Id': OPERATOR_ID
+    },
+    body: payload ? JSON.stringify(payload) : undefined
+  });
+}
+
+export function cancelRun(id: number): Promise<ReconciliationRun> {
+  return request(`/api/reconciliation-runs/${id}/cancel`, {
+    method: 'POST',
+    headers: {
+      'X-Operator-Id': OPERATOR_ID
+    }
+  });
+}
+
+export function getWorkflowEvents(id: number): Promise<ExceptionWorkflowEvent[]> {
+  return request(`/api/dashboard/exceptions/${id}/events`);
+}
+
+export function updateException(
+  id: number,
+  payload: {
+    operationalStatus: string;
+    assignee?: string;
+    operationsNote?: string;
+    resolutionReason?: string;
+  }
+): Promise<ExceptionRow> {
+  return request(`/api/dashboard/exceptions/${id}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Operator-Id': OPERATOR_ID
+    },
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function uploadCsv(type: string, file: File, sourceBatchId?: string): Promise<ImportJob> {
+  const body = new FormData();
+  body.append('file', file);
+  if (sourceBatchId) {
+    body.append('sourceBatchId', sourceBatchId);
+  }
+  return request(`/api/imports/${type}`, {
+    method: 'POST',
+    body
+  });
+}

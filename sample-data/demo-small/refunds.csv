@@ -1,0 +1,2 @@
+refund_id,order_id,payment_id,refunded_at,amount,currency
+REF-DEMO-001,ORD-DEMO-003,PAY-DEMO-003,2026-01-02T09:00:00+00:00,95.00,USD

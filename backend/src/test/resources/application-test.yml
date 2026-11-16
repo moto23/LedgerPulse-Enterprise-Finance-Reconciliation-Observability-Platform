@@ -1,0 +1,20 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:billing_reconciliation;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+
+logging:
+  level:
+    root: WARN
+    org.springframework: WARN
+    org.hibernate.SQL: WARN
+    org.flywaydb: WARN
+    org.springframework.boot.autoconfigure.logging.ConditionEvaluationReportLogger: OFF
