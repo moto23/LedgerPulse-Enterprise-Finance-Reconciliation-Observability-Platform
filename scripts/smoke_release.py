@@ -2,11 +2,19 @@
 
 import http.cookiejar
 import json
+import os
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+
+def gateway_credential(request):
+    token = os.getenv("LEDGERPULSE_GATEWAY_TOKEN")
+    if token:
+        request.add_header("X-LedgerPulse-Gateway", token)
+    return request
 
 
 def call(client, base, path, expected, method="GET", data=None, headers=None):
@@ -15,7 +23,7 @@ def call(client, base, path, expected, method="GET", data=None, headers=None):
     if body is not None:
         request.add_header("Content-Type", "application/json")
     try:
-        response = client.open(request, timeout=12)
+        response = client.open(gateway_credential(request), timeout=12)
     except urllib.error.HTTPError as error:
         response = error
     with response:

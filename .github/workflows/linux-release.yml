@@ -18,8 +18,10 @@ jobs:
           persist-credentials: false
       - name: Build the production images
         run: |
+          node --test frontend/scripts/gateway.test.mjs
           docker build --pull -t ledgerpulse-backend:verify backend
           docker build --pull -t ledgerpulse-frontend:verify frontend
+          docker build --pull -f Dockerfile.render -t ledgerpulse-render:verify .
       - name: Exercise the public profile at the Sandbox compute limit
         env:
           SPRING_PROFILES_ACTIVE: public
@@ -45,6 +47,20 @@ jobs:
           python3 scripts/smoke_release.py http://127.0.0.1:5196
           docker exec backend cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.peak /sys/fs/cgroup/cpu.max
           docker stats --no-stream backend gateway
+          docker rm -f gateway backend
+          docker exec db createdb -U ledgerpulse ledgerpulse_render
+          export LEDGERPULSE_GATEWAY_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$LEDGERPULSE_GATEWAY_TOKEN"
+          docker run -d --name gateway --network ledgerpulse-verify --memory=512m --memory-swap=512m --cpus=0.1 \
+            -p 127.0.0.1:5196:8080 -e SPRING_PROFILES_ACTIVE -e PUBLIC_HTTPS_ORIGIN \
+            -e PUBLIC_DATABASE_JDBC_URL=jdbc:postgresql://db:5432/ledgerpulse_render \
+            -e PUBLIC_DATABASE_USER -e PUBLIC_DATABASE_PASSWORD -e APP_SECURITY_DEMO_CAPACITY -e JAVA_TOOL_OPTIONS \
+            -e LEDGERPULSE_REQUIRE_PROXY_AUTH=true -e LEDGERPULSE_GATEWAY_TOKEN ledgerpulse-render:verify
+          python3 scripts/smoke_release.py http://127.0.0.1:5196
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:5196/api/auth/csrf)" = 403
+          curl --fail --silent http://127.0.0.1:5196/healthz
+          docker exec gateway cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.peak /sys/fs/cgroup/cpu.max
+          docker stats --no-stream gateway
       - name: Scan the built images
         if: ${{ !cancelled() }}
         run: |
@@ -55,7 +71,7 @@ jobs:
           echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz' | sha256sum --check
           tar -xzf trivy.tar.gz trivy
           status=0
-          for image in ledgerpulse-backend:verify ledgerpulse-frontend:verify; do
+          for image in ledgerpulse-backend:verify ledgerpulse-frontend:verify ledgerpulse-render:verify; do
             docker image inspect "$image" --format '{{.Id}} user={{.Config.User}}'
             ./trivy image --image-src docker --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --exit-code 0 "$image"
             ./trivy image --image-src docker --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image" || status=1

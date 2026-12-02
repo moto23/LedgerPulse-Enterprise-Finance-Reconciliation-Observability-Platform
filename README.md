@@ -6,7 +6,7 @@ The public showcase illustrates duplicate capture, excess refund and overdue set
 
 The prepared public deployment profile uses **offline fixture AI** and **local report storage**. The investigation and export screens label the provider. Public demos have analyst access. Live Bedrock, S3 and Lambda verification and live model accuracy are pending. [Release settings and deployment gates](docs/security.md#public-deployment)
 
-The release candidate targets Northflank Sandbox with a public NGINX gateway, private Java service and isolated PostgreSQL. The hosted URL and account-specific quotas are pending verification. [Deployment, rollback and shutdown](docs/deployment.md)
+The card-free release candidate serves static pages from Vercel Hobby and forwards same-origin API requests through an authenticated NGINX gateway on Render Free. Java stays on loopback and uses isolated Neon PostgreSQL. The hosted URL and account-specific quotas are pending verification. [Deployment, rollback and shutdown](docs/deployment.md)
 
 ## Problem
 

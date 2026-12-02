@@ -8,6 +8,7 @@
 .env.*
 !.env.example
 .aws/
+.vercel/
 
 backend/target/
 backend/.jqwik-database

@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: ledgerpulse-v2
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: feature/ledgerpulse-v2
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    autoDeployTrigger: "off"
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_PROFILES_ACTIVE
+        value: public
+      - key: APP_SECURITY_DEMO_CAPACITY
+        value: "3"
+      - key: LEDGERPULSE_REQUIRE_PROXY_AUTH
+        value: "true"
+      - key: LEDGERPULSE_GATEWAY_TOKEN
+        sync: false
+      - key: PUBLIC_HTTPS_ORIGIN
+        sync: false
+      - key: JAVA_TOOL_OPTIONS
+        value: -Xms64m -Xmx192m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=32m -XX:MaxDirectMemorySize=32m -XX:ActiveProcessorCount=2
+      - key: PUBLIC_DATABASE_JDBC_URL
+        sync: false
+      - key: PUBLIC_DATABASE_USER
+        sync: false
+      - key: PUBLIC_DATABASE_PASSWORD
+        sync: false

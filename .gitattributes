@@ -1,1 +1,2 @@
 backend/src/main/resources/synthetic-policies/**/*.txt text eol=lf
+deploy/render/*.sh text eol=lf

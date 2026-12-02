@@ -99,6 +99,8 @@ const EMPTY_RUN_REQUEST: ReconciliationRunRequest = {
   refundToleranceAmount: 0
 };
 
+const SPLIT_DEPLOYMENT = import.meta.env.VITE_DEPLOYMENT_SPLIT === 'true';
+
 export default function App() {
   const location = useStudioLocation();
   const pathname = location.split('?')[0];
@@ -109,12 +111,17 @@ export default function App() {
   const [demoMessage, setDemoMessage] = useState('');
   const sessionChange = useRef(false);
   const sessionVersion = useRef(0);
+  const checkSession = !SPLIT_DEPLOYMENT || pathname !== '/';
 
   useEffect(() => {
+    if (!checkSession) {
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     const current = sessionVersion.current;
     const isCurrent = () => !controller.signal.aborted && current === sessionVersion.current;
-    getCurrentUser(AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
+    getCurrentUser(AbortSignal.any([controller.signal, AbortSignal.timeout(SPLIT_DEPLOYMENT ? 275_000 : 12_000)]))
       .then(session => { if (isCurrent()) setUser(session); })
       .catch((error: Error) => { if (isCurrent()) setMessage(error.message); })
       .finally(() => { if (isCurrent()) setLoading(false); });
@@ -127,7 +134,7 @@ export default function App() {
       controller.abort();
       window.removeEventListener('ledgerpulse-session-expired', expireSession);
     };
-  }, []);
+  }, [checkSession]);
 
   async function changeSession(action: () => Promise<UserSession | null>, launchFromLanding?: ShowcaseScenario) {
     if (sessionChange.current) return;
@@ -163,7 +170,7 @@ export default function App() {
 
   function launchDemo(scenario: ShowcaseScenario) {
     void changeSession(async () => {
-      const signal = AbortSignal.timeout(30_000);
+      const signal = AbortSignal.timeout(SPLIT_DEPLOYMENT ? 275_000 : 30_000);
       // A previous launch may have completed even if its response never reached the page.
       return await getCurrentUser(signal) ?? await startDemo(signal);
     }, scenario);

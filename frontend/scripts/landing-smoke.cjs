@@ -23,10 +23,12 @@ async function run() {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } });
     const page = await context.newPage();
     const errors = [];
+    const apiRequests = [];
     const protectedReads = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
       const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith('/api/')) apiRequests.push(pathname);
       if (pathname.startsWith('/api/') && !pathname.startsWith('/api/auth/')) protectedReads.push(pathname);
     });
     await page.goto(frontend);
@@ -109,6 +111,7 @@ async function run() {
 
     if (process.argv.includes('--preview-only')) {
       assert.deepEqual(errors, []);
+      if (process.env.LEDGERPULSE_SPLIT_PREVIEW === 'true') assert.deepEqual(apiRequests, []);
       console.log('Public preview passed at four widths for all three scenarios.');
       return;
     }
