@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExter
 import { Activity, ArrowUpRight, ChevronLeft, ChevronRight, ListFilter, Scale, Search } from 'lucide-react';
 import { motion } from 'motion/react';
 import { ApiError, type UserSession } from '../api';
+import ProfileMenu, { type ProfileActions } from '../auth/ProfileMenu';
 import TimeMachine from './TimeMachine';
 import ScenarioLab from './ScenarioLab';
 import AiBrief from './AiBrief';
@@ -46,21 +47,19 @@ function Problem({ error, retry }: { error: Error; retry: () => void }) {
   </div>;
 }
 
-type SessionProps = {
+type SessionProps = ProfileActions & {
   user: UserSession;
-  onSignOut: () => void;
-  sessionBusy: boolean;
   sessionMessage: string;
 };
 
-export default function InvestigationStudio({ user, onSignOut, sessionBusy, sessionMessage }: SessionProps) {
+export default function InvestigationStudio({ user, sessionMessage, ...profile }: SessionProps) {
   const location = useStudioLocation();
   const [path, query = ''] = location.split('?');
   const params = new URLSearchParams(query);
   const caseId = path.match(/^\/studio\/cases\/([\da-f-]{36})\/?$/i)?.[1] ?? null;
   const invalidCase = path.startsWith(caseRoute + '/') && !caseId;
   const isLab = path === '/studio/scenarios';
-  const canGenerate = user.demo || user.workspaceId === 'synthetic_training';
+  const canGenerate = user.demo || user.profileEditable || user.workspaceId === 'synthetic_training';
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState('');
   const [severity, setSeverity] = useState('');
@@ -87,11 +86,7 @@ export default function InvestigationStudio({ user, onSignOut, sessionBusy, sess
           onClick={event => visit(event, '/studio/scenarios')}>Scenario Lab</a>}
         <a href="/studio/operations" onClick={event => visit(event, '/studio/operations')}>Operations</a>
       </nav>
-      <div className="lp-identity">
-        <span>{user.demo ? 'Isolated demo' : user.workspaceId === 'synthetic_training' ? 'Private training' : user.username}</span>
-        <strong>{label(user.role)}</strong>
-        <button type="button" onClick={onSignOut} disabled={sessionBusy}>Sign out</button>
-      </div>
+      <div className="lp-identity"><ProfileMenu user={user} {...profile} /></div>
     </header>
     {sessionMessage && <p className="lp-session-message" role="alert">{sessionMessage}</p>}
     <div className="lp-workbench">

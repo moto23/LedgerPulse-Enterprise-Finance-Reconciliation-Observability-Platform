@@ -61,7 +61,7 @@ class WorkspaceDataSourceConfig {
                 catalog.registerTraining();
             }
             catalog.activeEventSchemas().stream()
-                    .filter(WorkspaceContext::isDemoSchema)
+                    .filter(schema -> WorkspaceContext.isDemoSchema(schema) || WorkspaceContext.isNamedSchema(schema))
                     .forEach(catalog::migrate);
         };
     }

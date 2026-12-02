@@ -37,6 +37,8 @@ app:
     allowed-origins: ${PUBLIC_HTTPS_ORIGIN}
   security:
     private-training: false
+    persistent-auth: true
+    named-account-capacity: 2
     reclaim-expired-demos: true
   investigation-ai:
     mode: offline

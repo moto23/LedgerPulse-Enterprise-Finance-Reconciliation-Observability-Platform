@@ -85,6 +85,6 @@ jobs:
           java-version: "21"
           cache: maven
       - name: Run PostgreSQL integration tests
-        run: mvn -Dtestcontainers.enabled=true -Dtest=PostgresMigrationTest,PostgresCsvImportTest,PostgresReconciliationLifecycleTest,PostgresWorkspaceSecurityTest,PostgresScenarioCaseTest,PostgresResolutionWorkflowTest,PostgresEventPipelineTest test
+        run: mvn -Dtestcontainers.enabled=true -Dtest=PostgresMigrationTest,PostgresCsvImportTest,PostgresReconciliationLifecycleTest,PostgresWorkspaceSecurityTest,PostgresNamedAuthenticationTest,PostgresScenarioCaseTest,PostgresResolutionWorkflowTest,PostgresEventPipelineTest test
       - name: Verify Kafka delivery and replay with a local KRaft broker
         run: mvn -Dkafka.replay=true -Dreplay.unique=2 -Dreplay.deliveries=50 -Dtest=KafkaReplayTest,KafkaRedeliveryTest test

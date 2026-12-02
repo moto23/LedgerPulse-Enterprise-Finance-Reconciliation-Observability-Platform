@@ -130,6 +130,10 @@ export type UserSession = {
   workspaceId: string;
   demo: boolean;
   expiresAt: string | null;
+  displayName?: string;
+  email?: string | null;
+  emailVerified?: boolean;
+  profileEditable?: boolean;
 };
 
 export class ApiError extends Error {
@@ -153,6 +157,7 @@ export async function request<T>(path: string, options?: RequestInit, decode?: (
       : typeof body?.message === 'string' ? body.message
       : response.status === 403 ? 'This session is not authorized for the requested action.'
       : response.status === 429 ? 'Request limit reached. Wait briefly and retry.'
+      : response.status === 507 ? 'This personal workspace has reached its storage limit. Contact the deployment operator.'
       : `Request failed with ${response.status}`;
     if (response.status === 401 && !path.startsWith('/api/auth/')) {
       window.dispatchEvent(new Event('ledgerpulse-session-expired'));
@@ -174,11 +179,32 @@ export async function getCurrentUser(signal?: AbortSignal): Promise<UserSession 
   }
 }
 
-export async function signIn(username: string, password: string): Promise<UserSession> {
-  await request('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username, password }) });
+export async function signIn(username: string, password: string, remember = false): Promise<UserSession> {
+  await request('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username, password, remember: String(remember) }) });
   const user = await getCurrentUser();
   if (!user) throw new ApiError('Sign-in succeeded but the session could not be restored. Retry sign-in.', 401);
   return user;
+}
+
+export type AuthOptions = { inviteRegistration: boolean; rememberDevice: boolean };
+
+export function authOptions(signal?: AbortSignal): Promise<AuthOptions> {
+  return request('/api/auth/options', { signal });
+}
+
+export function registerAccount(details: { fullName: string; email: string; password: string; confirmPassword: string; invite: string }) {
+  return request<void>('/api/auth/register', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(details) }, () => undefined);
+}
+
+export function updateProfile(fullName: string) {
+  return request<UserSession>('/api/auth/profile', { method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fullName }) });
+}
+
+export function changePassword(details: { currentPassword: string; password: string; confirmPassword: string }) {
+  return request<void>('/api/auth/password', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(details) });
 }
 
 export async function startDemo(signal?: AbortSignal): Promise<UserSession> {

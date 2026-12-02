@@ -1,0 +1,60 @@
+/* Hallmark: LedgerPulse graphite workbench, account access */
+/* Critique: keep credentials on one paper panel and isolate account controls from evidence. */
+
+.lp-account-access { padding: 24px 16px; }
+.lp-account-access .lp-signin-form { width: min(100%, 480px); }
+.lp-account-access h1 { margin-top: 16px; text-wrap: balance; overflow-wrap: break-word; }
+.lp-account-access .lp-signin-form form { margin-block: 24px 16px; }
+.lp-account-access .lp-signin-form .lp-primary { background: var(--lp-copper-paper); color: var(--lp-paper-raised); }
+.lp-account-access small { color: var(--lp-paper-muted); }
+.lp-auth-error { color: var(--lp-paper-danger, var(--lp-copper-paper)); margin: 0; }
+.lp-remember-device { display: flex !important; align-items: center; }
+.lp-remember-device input { width: auto !important; accent-color: var(--lp-copper-paper); }
+.lp-password-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.lp-password-field label { min-width: 0; }
+.lp-password-field button { min-width: 56px; }
+.lp-auth-alternatives, .lp-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.lp-auth-alternatives button { width: auto !important; flex: 1 1 auto; }
+
+.lp-profile { position: relative; min-width: 0; }
+.lp-profile summary {
+  display: flex; align-items: center; gap: 8px; min-height: 44px;
+  border: 1px solid var(--lp-control); border-radius: 4px; padding-inline: 8px;
+  color: var(--lp-ink); cursor: pointer;
+}
+.lp-profile summary:hover { border-color: var(--lp-copper); }
+.lp-profile[open] summary { background: var(--lp-selected); }
+.lp-profile summary::marker { content: ''; }
+.lp-profile summary::-webkit-details-marker { display: none; }
+.lp-profile-avatar {
+  display: grid; place-items: center; min-width: 28px; height: 28px;
+  background: var(--lp-selected); color: var(--lp-copper); font-family: var(--lp-font-mono);
+  border-radius: 4px;
+}
+.lp-profile-name { max-width: min(22vw, 180px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-profile-panel {
+  position: absolute; z-index: 45; right: 0; top: calc(100% + 8px); width: min(352px, calc(100dvw - 32px));
+  padding: 16px; max-height: min(70dvh, 540px); overflow: auto;
+  border: 1px solid var(--lp-paper-control); border-radius: 6px;
+  background: var(--lp-paper); color: var(--lp-paper-ink); color-scheme: light;
+  text-align: left; white-space: normal; overflow-wrap: anywhere;
+}
+.lp-profile-panel dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0 0 16px; }
+.lp-profile-panel dt { color: var(--lp-paper-muted); text-transform: none; }
+.lp-profile-panel dd { margin: 0; }
+.lp-profile-panel form, .lp-profile-panel label { display: grid; gap: 8px; }
+.lp-profile-panel form { margin-block: 12px; }
+.lp-profile-panel :is(button,input) {
+  color: var(--lp-paper-ink); background: var(--lp-paper-raised); min-height: 40px;
+  padding: 8px; border: 1px solid var(--lp-paper-control); border-radius: 4px; font: inherit;
+}
+.lp-profile-panel input { width: 100%; }
+.lp-profile-panel button { cursor: pointer; }
+.lp-profile-panel button:hover, .lp-profile-panel button:active { border-color: var(--lp-copper-paper); }
+.lp-profile-panel .lp-profile-save { background: var(--lp-copper-paper); color: var(--lp-paper-raised); }
+.lp-profile :focus-visible, .lp-account-access :focus-visible { outline: 2px solid var(--lp-focus-paper); outline-offset: 3px; }
+.lp-profile summary:focus-visible { outline-color: var(--lp-focus); }
+@media (max-width: 600px) {
+  .lp-profile-panel { position: fixed; top: auto; right: 16px; bottom: 16px; }
+  .lp-profile-name { max-width: min(28vw, 160px); }
+}

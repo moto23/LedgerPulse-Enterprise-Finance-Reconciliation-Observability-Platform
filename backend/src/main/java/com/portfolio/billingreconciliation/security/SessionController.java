@@ -24,6 +24,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -35,14 +37,18 @@ class SessionController {
     private final HttpSessionSecurityContextRepository contexts;
     private final HttpSessionCsrfTokenRepository csrfTokens;
     private final boolean secureCookies;
+    private final NamedAccounts accounts;
+    private final NamedSessions sessions;
 
     SessionController(WorkspaceCatalog catalog, HttpSessionSecurityContextRepository contexts,
-            HttpSessionCsrfTokenRepository csrfTokens,
+            HttpSessionCsrfTokenRepository csrfTokens, NamedAccounts accounts, NamedSessions sessions,
             @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookies) {
         this.catalog = catalog;
         this.contexts = contexts;
         this.csrfTokens = csrfTokens;
         this.secureCookies = secureCookies;
+        this.accounts = accounts;
+        this.sessions = sessions;
     }
 
     @GetMapping("/csrf")
@@ -54,10 +60,42 @@ class SessionController {
     UserSession me(Authentication authentication) {
         boolean manager = authentication.getAuthorities().contains(new SimpleGrantedAuthority("ROLE_MANAGER"));
         if (authentication.getPrincipal() instanceof DemoPrincipal demo) {
-            return new UserSession(demo.username(), "ANALYST", demo.schema(), true, demo.expiresAt());
+            return new UserSession(demo.username(), "ANALYST", demo.schema(), true, demo.expiresAt(),
+                    "Guest analyst", null, false, false);
         }
-        return new UserSession(authentication.getName(), manager ? "MANAGER" : "ANALYST",
-                WorkspaceContext.schema(), false, null);
+        String username = authentication.getName();
+        var account = WorkspaceContext.isNamedSchema(username) ? accounts.find(username) : null;
+        return new UserSession(username, manager ? "MANAGER" : "ANALYST", WorkspaceContext.schema(),
+                false, null, account == null ? username : account.displayName(), account == null ? null : account.email(),
+                false, account != null);
+    }
+
+    @GetMapping("/options")
+    AuthOptions options() {
+        return new AuthOptions(accounts.registrationEnabled(), sessions.enabled());
+    }
+
+    @PostMapping("/register")
+    ResponseEntity<Void> register(@RequestBody Registration details) {
+        accounts.register(details.fullName(), details.email(), details.password(), details.confirmPassword(), details.invite());
+        return ResponseEntity.status(HttpStatus.CREATED).build();
+    }
+
+    @PatchMapping("/profile")
+    UserSession profile(Authentication authentication, @RequestBody ProfileUpdate update) {
+        accounts.rename(authentication.getName(), update.fullName());
+        return me(authentication);
+    }
+
+    @PostMapping("/password")
+    ResponseEntity<Void> changePassword(Authentication authentication, @RequestBody PasswordChange change,
+            HttpServletRequest request, HttpServletResponse response) {
+        accounts.changePassword(authentication.getName(), change.currentPassword(), change.password(), change.confirmPassword());
+        var session = request.getSession(false);
+        if (session != null) session.invalidate();
+        SecurityContextHolder.clearContext();
+        sessions.clearCookie(response);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/demo-attempt")
@@ -115,5 +153,18 @@ class SessionController {
             return "CsrfResponse[headerName=" + headerName + "]";
         }
     }
-    record UserSession(String username, String role, String workspaceId, boolean demo, OffsetDateTime expiresAt) {}
+    record UserSession(String username, String role, String workspaceId, boolean demo, OffsetDateTime expiresAt,
+            String displayName, String email, boolean emailVerified, boolean profileEditable) {
+        @Override public String toString() { return "UserSession[redacted]"; }
+    }
+    record AuthOptions(boolean inviteRegistration, boolean rememberDevice) {}
+    record ProfileUpdate(String fullName) {
+        @Override public String toString() { return "ProfileUpdate[redacted]"; }
+    }
+    record Registration(String fullName, String email, String password, String confirmPassword, String invite) {
+        @Override public String toString() { return "Registration[redacted]"; }
+    }
+    record PasswordChange(String currentPassword, String password, String confirmPassword) {
+        @Override public String toString() { return "PasswordChange[redacted]"; }
+    }
 }

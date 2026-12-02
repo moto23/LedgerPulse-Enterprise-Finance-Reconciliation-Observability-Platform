@@ -184,6 +184,7 @@ async function run() {
     const graph = await (await analyst.request.get(backend + '/api/cases/' + caseUrl.split('/').at(-1) + '/graph')).json();
     const evidence = graph.nodes.find(node => node.type === 'PAYMENT').evidenceId;
     const deepLink = caseUrl + '?evidence=' + encodeURIComponent(evidence);
+    await analyst.getByLabel('Account profile').click();
     await analyst.getByRole('button', { name: 'Sign out', exact: true }).click();
     await analyst.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
     await analyst.goto(deepLink);

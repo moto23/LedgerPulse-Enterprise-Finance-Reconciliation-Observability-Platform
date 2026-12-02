@@ -20,6 +20,8 @@ import InvestigationStudio from './studio/InvestigationStudio';
 import LandingPage from './landing/LandingPage';
 import type { ShowcaseScenario } from './landing/showcaseScenarios';
 import { navigateStudio, useStudioLocation } from './studio/studioState';
+import AccountAccess, { type Registration } from './auth/AccountAccess';
+import ProfileMenu, { type ProfileActions } from './auth/ProfileMenu';
 import {
   ApiError,
   AuditLog,
@@ -47,6 +49,7 @@ import {
   waitForDemoBackend,
   getCurrentUser,
   signIn,
+  registerAccount,
   signOut,
   startDemo,
   UserSession
@@ -139,7 +142,7 @@ export default function App() {
   }, [checkSession]);
 
   async function changeSession(action: () => Promise<UserSession | null>, launchFromLanding?: ShowcaseScenario) {
-    if (sessionChange.current) return;
+    if (sessionChange.current) return false;
     sessionChange.current = true;
     sessionVersion.current += 1;
     setBusy(true);
@@ -149,13 +152,14 @@ export default function App() {
       const session = await action();
       setUser(session);
       if (session && launchFromLanding) {
-        navigateStudio(session.demo || session.workspaceId === 'synthetic_training'
+        navigateStudio(session.demo || session.profileEditable || session.workspaceId === 'synthetic_training'
           ? '/studio/scenarios?scenario=' + encodeURIComponent(launchFromLanding)
           : '/studio/cases');
         window.scrollTo(0, 0);
       } else if (session && pathname === '/sign-in') {
         navigateStudio('/studio/cases', true);
       }
+      return true;
     } catch (error) {
       if (launchFromLanding) {
         const status = error instanceof ApiError ? error.status : null;
@@ -165,6 +169,7 @@ export default function App() {
           : status === 410 ? 'This demo attempt expired. Launch again to start a fresh workspace.'
           : 'Could not open the demo. Check your connection and try again.');
       } else setMessage((error as Error).message);
+      return false;
     } finally {
       sessionChange.current = false;
       setLoading(false);
@@ -194,12 +199,18 @@ export default function App() {
     return await getCurrentUser(signal) ?? await startDemo(signal);
   }
 
-  function handleSignIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  function handleSignIn(identifier: string, password: string, remember: boolean) {
     void changeSession(async () => {
       await ensureBackendReady();
-      return signIn(String(form.get('username')), String(form.get('password')));
+      return signIn(identifier, password, remember);
+    });
+  }
+
+  function handleRegister(details: Registration) {
+    return changeSession(async () => {
+      await ensureBackendReady();
+      await registerAccount(details);
+      return null;
     });
   }
 
@@ -211,38 +222,21 @@ export default function App() {
     const Surface = pathname === '/studio/operations' ? Workspace : InvestigationStudio;
     return <Surface key={user.workspaceId + ':' + user.username} user={user}
       onSignOut={() => changeSession(async () => { await signOut(); navigateStudio('/sign-in', true); return null; })}
+      onProfileUpdate={setUser} onCredentialsChanged={() => {
+        sessionVersion.current += 1;
+        setUser(null);
+        setMessage('Password changed. Sign in again on this device.');
+        navigateStudio('/sign-in', true);
+      }}
       sessionBusy={busy} sessionMessage={message} />;
   }
 
-  return (
-    <main className="lp-studio lp-signin">
-      <div className="lp-signin-form">
-      <a href="/">Back to LedgerPulse</a>
-      <h1>LedgerPulse</h1>
-      <p>Financial investigation studio</p>
-      {loading ? <p>Checking session...</p> : (
-        <>
-          {startingBackend && <p role="status">The backend is starting. This can take a few minutes.</p>}
-          <form onSubmit={handleSignIn}>
-            <label>Username <input name="username" autoComplete="username" required /></label>
-            <label>Password <input name="password" type="password" autoComplete="current-password" required /></label>
-            <button className="lp-primary" disabled={busy}>Sign in</button>
-          </form>
-          <button onClick={() => changeSession(prepareDemoSession)} disabled={busy}>
-            {startingBackend ? 'Starting demo backend…' : 'Start isolated demo'}
-          </button>
-        </>
-      )}
-      {message && <p role="alert">{message}</p>}
-      </div>
-    </main>
-  );
+  return <AccountAccess loading={loading} busy={busy} starting={startingBackend} message={message}
+    onSignIn={handleSignIn} onRegister={handleRegister} onDemo={() => void changeSession(prepareDemoSession)} />;
 }
 
-function Workspace({ user, onSignOut, sessionBusy, sessionMessage }: {
+function Workspace({ user, sessionMessage, ...profile }: ProfileActions & {
   user: UserSession;
-  onSignOut: () => void;
-  sessionBusy: boolean;
   sessionMessage: string;
 }) {
   const manager = user.role === 'MANAGER';
@@ -399,8 +393,7 @@ function Workspace({ user, onSignOut, sessionBusy, sessionMessage }: {
               navigateStudio('/studio/cases');
             }
           }}>Investigation studio</a>
-          <span>{user.demo ? 'Demo' : user.username} / {user.role}</span>
-          <button className="icon-button ghost" onClick={onSignOut} disabled={sessionBusy}>Sign out</button>
+          <ProfileMenu user={user} {...profile} />
           <button className="icon-button ghost" onClick={() => { setMessage(''); void refresh(); }} disabled={busy} aria-label="Refresh Operations">
             <RefreshCw size={18} /> Refresh
           </button>

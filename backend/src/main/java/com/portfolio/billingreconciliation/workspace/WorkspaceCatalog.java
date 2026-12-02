@@ -49,6 +49,28 @@ public class WorkspaceCatalog {
                 """, String.class);
     }
 
+    public boolean activeDemo(String schema) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from public.workspace_catalog w
+                join information_schema.schemata s on s.schema_name=w.schema_name
+                where w.schema_name=? and w.expires_at > current_timestamp)
+                """, Boolean.class, schema));
+    }
+
+    public void provisionNamedWorkspace(String schema) {
+        if (!WorkspaceContext.isNamedSchema(schema)) throw new IllegalArgumentException("Invalid named workspace");
+        migrate(schema);
+        jdbc.update("insert into public.workspace_catalog (schema_name) values (?)", schema);
+    }
+
+    public boolean namedWorkspaceAtCapacity(String schema) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select coalesce(sum(pg_total_relation_size(c.oid)),0) >= 33554432
+                from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+                where n.nspname=? and c.relkind='r'
+                """, Boolean.class, schema));
+    }
+
     public DemoWorkspace createDemo(String attempt) {
         if (demoCapacity <= 0) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Demo workspaces are disabled.");
