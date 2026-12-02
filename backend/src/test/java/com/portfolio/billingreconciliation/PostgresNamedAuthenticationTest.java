@@ -92,6 +92,7 @@ class PostgresNamedAuthenticationTest extends ApiAuthFixture {
                 .andExpect(jsonPath("$.role").value("ANALYST")).andExpect(jsonPath("$.workspaceId").value(workspace))
                 .andExpect(jsonPath("$.emailVerified").value(false)).andExpect(jsonPath("$.displayName").value("Case Analyst"));
         mvc.perform(get("/api/audit-logs").cookie(remembered)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/reconciliation-runs/latest").cookie(remembered)).andExpect(status().isNoContent());
         var elected = csrf(mvc, new MockHttpSession());
         mvc.perform(elected.request(patch("/api/auth/profile")).cookie(remembered)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"fullName\":\"Updated Analyst\"}"))

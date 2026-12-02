@@ -88,6 +88,7 @@ def run(base):
         csrf, _ = call(client, base, "/api/auth/csrf", 200)
         call(client, base, "/api/imports", 200)
         call(client, base, "/api/dashboard/summary", 200)
+        call(client, base, "/api/reconciliation-runs/latest", 204)
         headers = {csrf["headerName"]: csrf["token"], "Idempotency-Key": scenario}
         call(client, base, "/api/scenarios/executions", 202, method="POST",
              data={"scenario": scenario, "seed": 42}, headers=headers)
