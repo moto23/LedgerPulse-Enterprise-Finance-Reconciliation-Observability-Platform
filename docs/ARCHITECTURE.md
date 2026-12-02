@@ -1,52 +1,60 @@
-# Proposed architecture
+# LedgerPulse v2.0.0 architecture
 
-LedgerPulse opens on a financial incident inbox. Selecting a case opens the transaction relationships, chronological evidence, investigative hypotheses, and resolution decisions. The current dashboard remains available during the transition as an operations view. This document describes proposed interfaces and boundaries.
+LedgerPulse is a React investigation studio backed by one Java 21 Spring Boot application. The application reconciles workspace ledgers, stores the evidence behind cases, simulates and verifies financial corrections, and publishes their activity asynchronously.
 
-## Application and data ownership
+```mermaid
+flowchart LR
+    Browser["React studio and Operations"]
+    Vercel["Vercel Hobby<br/>Static site and same-origin Node proxy"]
+    Render["Render Free<br/>NGINX gateway and Spring Boot"]
+    DB[("Neon PostgreSQL<br/>Tenant ledgers, cases, approvals, sessions, audit and outbox")]
 
-Start with one Java 21 Spring Boot application, one PostgreSQL database and the current React/TypeScript/Vite client. Group code around ingestion and reconciliation, investigations, approvals and corrections, and infrastructure adapters. Retain the rule engine, import validation, existing migrations and APIs, exception filters, and audit vocabulary. Add Flyway migrations after V5 and preserve existing data.
+    Browser -->|"HTTPS + session / CSRF"| Vercel
+    Vercel -->|"HTTPS + server-side credential"| Render
+    Render -->|"TLS + workspace schema"| DB
 
-| Area | Proposed contract |
-| --- | --- |
-| Synthetic scenarios | Phase 2B appends a small seeded order, payment, refund and settlement fixture in an isolated demo schema. A UUID namespaces each execution and the existing worker reconciles its rows. Workspace idempotency keys deduplicate requests. [Scenario contract](investigation-api.md#scenario-execution) |
-| Financial facts and cases | Phase 2B creates workspace case UUIDs from real exceptions and deduplicates matching evidence fingerprints. Cases reuse the first result's workflow state and retain historical evidence snapshots if live ledgers are replaced. Results, case creation and run completion commit together. [Case contract](investigation-api.md#case-inbox) |
-| Timeline and graph | Phase 2C serves a bounded graph and paginated timeline under `/api/cases` from case snapshots and scoped audit events. Both use stable evidence IDs. Replay distinguishes stored observations, recorded audit activity and derived findings, and totals supported rows per currency. [Graph and timeline contracts](investigation-api.md#evidence-graph-and-replay) |
-| Runs and integration events | Reconciliation uses its database worker. Each new verified correction commits a workspace outbox event. The Kafka publisher locks committed rows through broker acknowledgement. The consumer validates the event against its originating workspace and atomically records the activity and receipt. Duplicate deliveries leave financial postings untouched. [Event contract, recovery and replay results](kafka-outbox.md) |
-| Audit and observability | Record source, actor, decision, previous and new versions, idempotency key, correlation ID and timestamps where relevant. Commit audit alongside the consequential state change. Restrict audit mutations at the data boundary. Extend Actuator/Micrometer with outbox backlog, retries, run terminal latency, replay throughput, approval conflicts and AI token usage. Keep payloads and credentials out of logs and metric labels. |
+    subgraph Application["Spring Boot application"]
+        Reconcile["CSV import and reconciliation worker"]
+        Cases["Case inbox, evidence graph and replay"]
+        Resolve["Simulation, approval and verified posting"]
+        AI["Spring AI and case-scoped MCP tools"]
+        Export["Verified report export"]
+    end
 
-Define the financial rules before widening support. Use minor units or explicit decimal scale and currency. Compare compatible currency amounts, group totals by currency, record cutoff timezone, and test date/provider/currency scoping against matched and orphan records. Use a captured as-of time and immutable evidence versions for repeatable simulation.
+    Render --- Reconcile
+    Reconcile -->|"Results and evidence"| Cases
+    Cases --> Resolve
+    Resolve -->|"Postings, audit and outbox commit together"| DB
+    Cases --> AI
+    Resolve --> Export
+    DB -.->|"Outbox publisher, public broker disabled"| Kafka["Kafka"]
+    Kafka -.->|"Idempotent activity consumer"| DB
+    AI --> Fixture["Offline AI and synthetic policy fixtures"]
+    AI -.-> Bedrock["Amazon Bedrock Converse"]
+    AI -.->|"Read versioned policy"| S3[("Private S3")]
+    Export --> Local["Local reports, ephemeral on Render"]
+    Export -.->|"Upload versioned report"| S3
+    S3 -.->|"Report-created event"| Lambda["AWS Lambda checksum handler"]
+    Lambda -.->|"Manifest in separate S3 prefix"| S3
+```
 
-## Identity, approvals and corrections
+Dashed paths are disabled or opt-in on the public deployment. The Kafka flow was verified locally. The AWS adapters and handler have offline test coverage. Live Bedrock, S3 and Lambda verification remains pending.
 
-Phase 2A uses Spring Security sessions, BCrypt for configured operator accounts, and CSRF protection for writes. The server chooses a schema from the principal. Existing operator data stays in `public` and each anonymous demo receives its own migrated schema and analyst identity. Direct IDs for import jobs, runs and exceptions use a shared sequence so an ID copied between workspaces cannot collide. The catalog, resource sequence and demo admission lock are global. Finance queries, audits, import mutexes and reconciliation mutexes operate within each schema. The scheduled worker visits registered workspaces and streamed exports carry the request's workspace into their asynchronous thread. [Authentication API and hosting](security.md)
+## Ledgers, cases and corrections
 
-Phase 2D adds an opt-in private training schema for the two named roles. Simulations use repeatable reads, exact decimals and the original reconciliation rules. The version binds the algorithm, case evidence, source workflow timestamp, source rule configuration, workspace ledger revision and complete proposed effect. CSV promotion, scenario append and successful correction each advance the revision in the financial transaction.
+- **Import and reconciliation.** CSV imports validate and stage records before atomic ledger promotion. The durable PostgreSQL worker runs deterministic, scoped rules and records the run configuration. Results, case creation and run completion commit together. Synthetic scenarios run through the same engine in isolated workspaces. [Rules](reconciliation-rules.md) · [Import staging](import-staging-and-idempotency.md) · [Worker recovery](reliability-and-recovery.md)
+- **Evidence and replay.** Exceptions create workspace-scoped cases. Stable evidence IDs connect the historical snapshots, bounded transaction graph, paginated timeline and validated AI citations. The React Flow canvas, evidence inspector and replay share selection. Replay distinguishes stored observations, audit activity and derived findings. Ledger replacements preserve the original case evidence. [Investigation API](investigation-api.md)
+- **Resolution.** Exact-decimal simulation binds the proposal to its rule configuration, case evidence and ledger revision. An independent reviewer approves it. Execution locks the relevant resources, rejects stale or duplicate effects and posts signed reversals against immutable source row IDs. Reconciliation of the effective ledger verifies supported corrections before commit. A manager waiver records administrative closure without a financial posting. [Resolution API](investigation-api.md#resolution-simulation-and-execution)
+- **Delivery and activity.** Verified postings, case and request transitions, audit and the outbox row commit together. The publisher holds a row lock through broker acknowledgement. The consumer checks the originating workspace and atomically stores a delivery receipt and activity projection. Replayed messages cannot create new financial postings. [Outbox and replay](kafka-outbox.md)
 
-Requests retain the submitted proposal and independent review history. Execution holds the reconciliation execution lock, ledger promotion lock, case and source-result locks, in that order. A unique (kind, source row) constraint prevents a second full reversal. Effective ledger views offset each fully reversed row for reconciliation. Immutable source row IDs prevent adjustments from attaching to newly imported rows with reused business IDs.
+## Identity, AI and storage
 
-The service reads the effective views after posting and requires the engine to return the approved monetary state and `MATCHED`. Signed postings, case verification, request transition, exception history and audit commit together. A failed transaction leaves the approved request retryable. The correction outbox row commits in this transaction. Publication proceeds independently. [Resolution contracts](investigation-api.md#resolution-simulation-and-execution)
+Spring Security resolves the workspace from the authenticated principal. Each workspace has its own PostgreSQL schema. The global catalog and admission lock control demo creation and reclamation. CSRF applies to writes, remembered named devices are revocable and financial approvals require the authorized role and separate reviewer. [Security and public limits](security.md)
 
-## AI, evidence storage and MCP
+Spring AI’s offline fixture provider and Bedrock Converse share bounded, case-scoped tools. The optional MCP endpoint uses the Java SDK and stateless Streamable HTTP with the authenticated session and URL-bound case. The application validates structured output against the versioned evidence packet. Policy retrieval ranks synthetic policy passages from local fixtures or private, versioned S3. Verified report export uses local storage or S3. The optional S3-triggered Lambda writes one checksum manifest per source version under a separate prefix. [AI and MCP](ai-investigation-integration.md) · [Policy and reports](policy-rag-and-reports.md)
 
-- Spring AI uses Bedrock Converse as the primary live adapter and a deterministic local fixture. Case-scoped tools supply authorized evidence. The application validates structured output against the versioned packet before returning it. [Provider and API contracts](ai-investigation-integration.md)
-- The storage adapter reads ranked synthetic policy passages from fixtures or private S3. Verified corrections can be exported as immutable workspace reports. An opt-in S3-triggered Lambda validates the source version and creates one checksum manifest per version. [Policy and report architecture](policy-rag-and-reports.md)
-- The optional case-scoped MCP endpoint runs in the existing Spring MVC process and uses the official Java SDK with stateless Streamable HTTP. Each tool call uses the authenticated session and URL-bound case. [MCP transport](ai-investigation-integration.md#mcp-transport)
-- Boot 3.5.15 aligns with Spring AI 1.1.8 and springdoc 2.10.1. [Dependency compatibility](ai-investigation-integration.md#provider-configuration)
+## Deployment and verification
 
-## Frontend direction for visual exploration
+Vercel serves the static React build and forwards allowed API traffic over HTTPS to Render with a server-side gateway credential. NGINX blocks direct API requests without that credential, and Spring Boot binds to loopback inside the container. Render Free can sleep and loses local reports on restart. The public profile uses offline AI and disables hosted Kafka. The public quotas are two personal analyst workspaces and three guest slots. Email addresses are unverified and email recovery is unavailable. [Deployment and rollback](deployment.md)
 
-Give the active investigation most of the screen. Pair a compact, keyboard-navigable inbox with a central relationship canvas and a contextual evidence inspector. Put chronological replay within reach of the canvas. Use ordered evidence, legible tabular numbers, restrained typography, and color with text labels for financial states. Keep the palette open for exploration. Avoid green fintech styling, repeated metric cards, decorative gradients and a persistent chatbot pane. Surface AI hypotheses beside their citations and make affected transactions easy to locate from a proposed resolution.
-
-Use React Flow for typed nodes, selection and pan/zoom, with a list view for keyboard and narrow screens. Use Motion for focused selection, panel transitions and replay cues with reduced-motion support. Reuse Lucide and CSS, and consider Radix Primitives or React Aria for accessible dialogs, menus and focus management. Keep native scrolling in the canvas, incident inbox and nested panels. Consider Lenis only during exploration if it solves a clear navigation problem without interfering with wheel input. Hallmark can guide a later design critique. Flowstep MCP is optional for later exploration after confirming access and quota. [React Flow custom nodes](https://reactflow.dev/learn/customization/custom-nodes) · [Motion and Lenis](https://motion.dev/docs/lenis) · [Hallmark](https://github.com/Nutlope/hallmark) · [Flowstep MCP](https://www.flowstep.ai/mcp)
-
-## Development and deployment
-
-| Option | Fit and limits |
-| --- | --- |
-| Native development | Java 21, Node 22 and native PostgreSQL for daily work. Use an opt-in single Kafka broker, filesystem artifacts and the fixture AI adapter. Use Docker in CI or on demand for production packaging and PostgreSQL/Kafka parity. Keep Kubernetes optional. |
-| Vercel | Candidate for the static Vite build on a personal, noncommercial portfolio demo. Inject the API base URL at build time or use a tested same-origin proxy for session cookies. Validate static hosting and authenticated CSV downloads before release. [Vercel Hobby](https://vercel.com/docs/plans/hobby) |
-| Render | Candidate for the backend Docker image. Free web services sleep after 15 minutes without inbound traffic and have an ephemeral filesystem. Benchmark memory and cold start and expect Kafka polling and scheduled work to stop during sleep. Resume backed work on wake and measure recovery on an explicitly warm local profile separately. [Render Free](https://render.com/docs/free) |
-| Neon | Candidate for PostgreSQL with SSL, a small application pool and an appropriate migration connection. The listed free tier has 1 GB storage and 100 CU-hours per project per month. Measure dataset, index and retained event growth before publishing larger demos. [Neon pricing](https://neon.com/pricing) |
-| Aiven Kafka | Candidate for a small synthetic event stream. Verify region, TLS, topic/partition and retention limits against the demo. Free throughput and retention are bounded, so keep evidence retention in PostgreSQL. [Aiven Kafka free tier](https://aiven.io/docs/products/kafka/free-tier/kafka-free-tier) |
-
-Target zero additional recurring spend on the default profile. Before any AWS provisioning, choose the region and Bedrock model, verify model access and account credits or Free Tier eligibility, and calculate expected and capped monthly usage. Include Bedrock input/output tokens, S3 storage, requests, version retention and egress, Lambda requests and GB-seconds, CloudWatch Logs and related transfer. Cap live request rates and tokens, keep the live profile opt-in, and set a budget alert with explicit usage controls. AWS Budgets data is delayed. Use synthetic data, scoped IAM, retention rules and a teardown procedure for authorized live smoke tests. [Bedrock pricing](https://aws.amazon.com/bedrock/pricing/) · [S3 pricing](https://aws.amazon.com/s3/pricing/) · [Lambda pricing](https://aws.amazon.com/lambda/pricing/) · [AWS Free Tier](https://aws.amazon.com/free/) · [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)
+Local development uses Java 21, Node 22 and PostgreSQL, with Docker Compose for reproducible packaging. GitHub Actions runs backend, frontend and PostgreSQL checks, and the Linux release workflow exercises the production images under resource limits and scans them with Trivy. Actuator, Micrometer and structured logs expose operational telemetry. [Benchmarks](performance-analysis.md) · [Authorization and AI evaluation](investigation-evaluation.md) · [Release progress](PROGRESS.md)
