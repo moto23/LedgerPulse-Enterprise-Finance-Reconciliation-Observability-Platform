@@ -889,6 +889,7 @@ html, body { overflow-x: clip; }
 .lp-operations .topbar-actions { justify-content: flex-end; }
 .lp-operations .topbar-actions > * { white-space: nowrap; }
 .lp-operations .topbar-actions .ghost {
+  width: auto;
   padding: 0 12px;
   min-height: 44px;
   background: var(--lp-raised);
@@ -899,6 +900,7 @@ html, body { overflow-x: clip; }
 .lp-operations .metric-card strong, .lp-operations td { font-variant-numeric: tabular-nums; }
 .lp-operations .metric-card strong { font-family: var(--lp-font-mono); }
 .lp-operations :focus-visible { outline: 2px solid var(--lp-focus-paper); outline-offset: 3px; }
+.lp-operations .upload-button:has(input:focus-visible) { outline: 2px solid var(--lp-focus-paper); outline-offset: 3px; }
 .lp-operations .topbar :focus-visible { outline-color: var(--lp-focus); }
 .lp-operations .panel { min-width: 0; }
 @media (max-width: 760px) {
