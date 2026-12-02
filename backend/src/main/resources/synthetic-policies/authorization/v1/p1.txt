@@ -1,0 +1,1 @@
+Synthetic LedgerPulse policy. Use the current versioned simulation, an independent manager decision and the approved execution service. A changed ledger requires a new proposal and approval.

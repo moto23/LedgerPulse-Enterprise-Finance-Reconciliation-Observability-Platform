@@ -123,20 +123,116 @@ export type AuditLog = {
   createdAt: string;
 };
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
-const OPERATOR_ID = 'demo-ops-console';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8080' : '');
+export type UserSession = {
+  username: string;
+  role: 'ANALYST' | 'MANAGER';
+  workspaceId: string;
+  demo: boolean;
+  expiresAt: string | null;
+  displayName?: string;
+  email?: string | null;
+  emailVerified?: boolean;
+  profileEditable?: boolean;
+};
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, options);
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly body?: unknown) {
+    super(message);
+  }
+}
+
+export async function request<T>(path: string, options?: RequestInit, decode?: (text: string) => T): Promise<T> {
+  const headers = new Headers(options?.headers);
+  if (options?.method && options.method !== 'GET') {
+    const csrf = await request<{ headerName: string; token: string }>('/api/auth/csrf', { signal: options.signal });
+    headers.set(csrf.headerName, csrf.token);
+  }
+  const signal = options?.signal ?? AbortSignal.timeout(options?.method && options.method !== 'GET' ? 90_000 : 20_000);
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers, credentials: 'include', signal });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const message = body?.message ?? `Request failed with ${response.status}`;
-    throw new Error(message);
+    const message = response.status === 401
+      ? (path === '/api/auth/login' ? 'Invalid email, username or password.' : 'Session expired. Sign in again or resume an isolated demo.')
+      : typeof body?.message === 'string' ? body.message
+      : response.status === 403 ? 'This session is not authorized for the requested action.'
+      : response.status === 429 ? 'Request limit reached. Wait briefly and retry.'
+      : response.status === 507 ? 'This personal workspace has reached its storage limit. Contact the deployment operator.'
+      : `Request failed with ${response.status}`;
+    if (response.status === 401 && !path.startsWith('/api/auth/')) {
+      window.dispatchEvent(new Event('ledgerpulse-session-expired'));
+    }
+    throw new ApiError(message, response.status, body);
   }
   if (response.status === 204) {
     return null as T;
   }
-  return response.json() as Promise<T>;
+  return decode ? decode(await response.text()) : response.json() as Promise<T>;
+}
+
+export async function getCurrentUser(signal?: AbortSignal): Promise<UserSession | null> {
+  try {
+    return await request('/api/auth/me', { signal });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return null;
+    throw error;
+  }
+}
+
+export async function signIn(username: string, password: string, remember = false): Promise<UserSession> {
+  await request('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username, password, remember: String(remember) }) });
+  const user = await getCurrentUser();
+  if (!user) throw new ApiError('Sign-in succeeded but the session could not be restored. Retry sign-in.', 401);
+  return user;
+}
+
+export type AuthOptions = { registration: boolean; rememberDevice: boolean };
+
+export function authOptions(signal?: AbortSignal): Promise<AuthOptions> {
+  return request('/api/auth/options', { signal });
+}
+
+export type Registration = { fullName: string; email: string; password: string; confirmPassword: string };
+
+export function registerAccount(details: Registration) {
+  return request<UserSession>('/api/auth/register', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(details) });
+}
+
+export function updateProfile(fullName: string) {
+  return request<UserSession>('/api/auth/profile', { method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fullName }) });
+}
+
+export function changePassword(details: { currentPassword: string; password: string; confirmPassword: string }) {
+  return request<void>('/api/auth/password', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(details) });
+}
+
+export async function startDemo(signal?: AbortSignal): Promise<UserSession> {
+  await request('/api/auth/demo-attempt', { signal });
+  return request('/api/auth/demo', { method: 'POST', signal });
+}
+
+export async function waitForDemoBackend(signal?: AbortSignal): Promise<void> {
+  const deadline = AbortSignal.any([AbortSignal.timeout(270_000), ...(signal ? [signal] : [])]);
+  while (!deadline.aborted) {
+    try {
+      const response = await fetch('/api/readiness', { signal: deadline, cache: 'no-store' });
+      if (response.status === 204) return;
+      if (![429, 502, 503, 504].includes(response.status)) {
+        throw new ApiError('The demo backend is unavailable.', response.status);
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+    }
+    if (!deadline.aborted) await new Promise(resolve => setTimeout(resolve, 5_000));
+  }
+  throw new ApiError('The demo is still starting. Try again shortly.', 503);
+}
+
+export function signOut(): Promise<void> {
+  return request('/api/auth/logout', { method: 'POST' });
 }
 
 export function getSummary(): Promise<DashboardSummary> {
@@ -192,8 +288,7 @@ export function runReconciliation(payload?: ReconciliationRunRequest): Promise<R
   return request('/api/reconciliation-runs', {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
-      'X-Operator-Id': OPERATOR_ID
+      'Content-Type': 'application/json'
     },
     body: payload ? JSON.stringify(payload) : undefined
   });
@@ -201,10 +296,7 @@ export function runReconciliation(payload?: ReconciliationRunRequest): Promise<R
 
 export function cancelRun(id: number): Promise<ReconciliationRun> {
   return request(`/api/reconciliation-runs/${id}/cancel`, {
-    method: 'POST',
-    headers: {
-      'X-Operator-Id': OPERATOR_ID
-    }
+    method: 'POST'
   });
 }
 
@@ -224,8 +316,7 @@ export function updateException(
   return request(`/api/dashboard/exceptions/${id}`, {
     method: 'PATCH',
     headers: {
-      'Content-Type': 'application/json',
-      'X-Operator-Id': OPERATOR_ID
+      'Content-Type': 'application/json'
     },
     body: JSON.stringify(payload)
   });

@@ -1,0 +1,22 @@
+/* Hallmark v2 | scope: case panel | theme: Graphite workbench | signature: verified report receipt */
+/* Critique: Separate decisions from consumer events and keep storage provenance legible on paper. */
+.lp-activity :focus-visible { outline: 2px solid var(--lp-focus); outline-offset: 2px; }
+.lp-activity-track { padding-block: 10px 0; border-top: 1px solid var(--lp-rule); }
+.lp-activity-track :is(ul, ol) { list-style: none; padding: 0; margin: 6px 0; }
+.lp-activity-track li { padding-block: 7px; border-bottom: 1px solid var(--lp-rule); }
+.lp-activity-track p { margin-block: 4px; color: var(--lp-muted); }
+.lp-studio .lp-activity-track button[aria-pressed=true] { color: var(--lp-copper); border-color: var(--lp-copper); }
+.lp-activity-details { margin-top: 10px; }
+.lp-activity-details h4, .lp-report-export h4 { margin: 8px 0; }
+.lp-report-export { margin-top: 15px; padding-top: 8px; border-top: 1px solid var(--lp-rule); }
+.lp-report-receipt { margin-top: 10px; padding: 12px; border-left: 2px solid var(--lp-copper-paper); background: var(--lp-paper); color: var(--lp-paper-ink); }
+.lp-report-receipt dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 8px 0; }
+.lp-report-receipt dl > :is(:first-child, :last-child) { grid-column: 1 / -1; }
+.lp-report-receipt dt, .lp-report-receipt p { color: var(--lp-paper-muted); text-transform: none; }
+.lp-report-receipt dd { margin: 1px 0; font: .86rem var(--lp-font-value); overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .lp-report-receipt dl { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-activity { scroll-behavior: auto; }
+}

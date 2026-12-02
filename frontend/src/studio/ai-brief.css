@@ -1,0 +1,45 @@
+/* Hallmark v2 | scope: case panel | theme: Graphite workbench | signature: evidence citations */
+/* Critique: Keep the brief beside the canvas, put cited policy on paper, and carry copper from citation to evidence. */
+.lp-evidence-tab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.lp-studio .lp-evidence-tab button { display: inline-flex; gap: 6px; align-items: center; background: transparent; }
+.lp-studio .lp-evidence-tab button[aria-expanded=true] { color: var(--lp-copper); border-color: var(--lp-copper); }
+.lp-inspector-rail { grid-area: inspector; display: flex; flex-direction: column; min-width: 0; }
+.lp-inspector-rail .lp-inspector { flex: 1; }
+.lp-ai-brief {
+  min-width: 0; background: var(--lp-inbox); border-left: 1px solid var(--lp-rule);
+  border-bottom: 1px solid var(--lp-control); overflow-wrap: anywhere;
+}
+.lp-studio .lp-ai-brief :focus-visible { outline: 2px solid var(--lp-focus); outline-offset: 2px; }
+.lp-ai-heading { padding: 16px 18px 12px; }
+.lp-ai-heading p { color: var(--lp-muted); margin-block: 4px 10px; }
+.lp-studio .lp-ai-heading .lp-ai-rerun { background: transparent; margin-top: 8px; }
+.lp-ai-content { max-height: min(41dvh, 420px); overflow: auto; scrollbar-gutter: stable; padding-inline: 18px; }
+.lp-ai-content:has(> *) { padding-bottom: 16px; }
+.lp-ai-state { border-left: 2px solid var(--lp-copper); padding: 6px 10px; color: var(--lp-muted); }
+.lp-ai-state strong { color: var(--lp-ink); }
+.lp-ai-provider { display: flex; flex-wrap: wrap; gap: 3px 12px; align-items: baseline; }
+.lp-ai-provider span { color: var(--lp-copper); }
+.lp-ai-brief .lp-ai-model { margin-top: 4px; color: var(--lp-muted); font-size: .86rem; }
+.lp-ai-brief .lp-ai-summary { margin-block: 10px 12px; font: 400 1.4rem/1.25 var(--lp-font-display); }
+.lp-ai-content > section { padding-block: 10px; border-top: 1px solid var(--lp-rule); }
+.lp-ai-content h3 { margin-bottom: 4px; }
+.lp-ai-content ul { margin: 4px 0 0; padding-left: 16px; }
+.lp-ai-content li + li { margin-top: 8px; }
+.lp-ai-content .lp-ai-fact { display: flex; flex-wrap: wrap; gap: 3px 8px; }
+.lp-ai-fact > span { color: var(--lp-muted); }
+.lp-ai-content .lp-ai-note { color: var(--lp-muted); font-size: .9rem; }
+.lp-ai-citations { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 4px; }
+.lp-studio .lp-ai-citations button { color: var(--lp-copper); text-align: left; max-width: 100%; }
+.lp-studio .lp-ai-citations button:is(:hover, [aria-expanded=true], [aria-pressed=true]) { border-color: var(--lp-copper); background: var(--lp-selected); }
+.lp-ai-citations code { font: .85rem var(--lp-font-value); overflow-wrap: anywhere; }
+.lp-ai-policy { margin-top: 10px; padding: 12px; background: var(--lp-paper); color: var(--lp-paper-ink); border-radius: 4px; }
+.lp-ai-policy h4 { margin: 0 0 3px; font: 400 1.25rem/1.18 var(--lp-font-display); }
+.lp-ai-policy .lp-ai-model { color: var(--lp-paper-muted); }
+.lp-ai-policy .lp-ai-policy-text { margin-top: 8px; white-space: pre-wrap; }
+.lp-studio .lp-ai-inspector-link { color: var(--lp-copper); text-decoration: underline; text-underline-offset: .2em; display: inline-block; padding-block: 5px; }
+@media (max-width: 820px) {
+  .lp-case-grid:has(.lp-ai-brief) { grid-template-areas: "heading" "brief" "canvas" "inspector" "replay"; }
+  .lp-inspector-rail { display: contents; }
+  .lp-ai-brief { grid-area: brief; margin: 10px 16px; border: 1px solid var(--lp-rule); border-radius: 6px; }
+  .lp-ai-content { max-height: none; }
+}

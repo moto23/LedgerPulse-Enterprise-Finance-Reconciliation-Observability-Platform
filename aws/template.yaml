@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Private synthetic LedgerPulse report processing
+Parameters:
+  ArtifactBucketName:
+    Type: String
+  InputPrefix:
+    Type: String
+    Default: reports/incoming
+    AllowedPattern: '(?!report-manifests(?:/|$))[a-z0-9_-]+(/[a-z0-9_-]+)*'
+Resources:
+  Artifacts:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref ArtifactBucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireSyntheticReports
+            Prefix: !Sub '${InputPrefix}/'
+            Status: Enabled
+            ExpirationInDays: 30
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
+          - Id: ExpireManifests
+            Prefix: report-manifests/
+            Status: Enabled
+            ExpirationInDays: 30
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
+  ReportProcessor:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: investigation-report/
+      Handler: handler.lambda_handler
+      Runtime: python3.13
+      Timeout: 15
+      MemorySize: 128
+      ReservedConcurrentExecutions: 2
+      EventInvokeConfig:
+        MaximumRetryAttempts: 1
+        MaximumEventAgeInSeconds: 3600
+      Environment:
+        Variables:
+          REPORT_BUCKET: !Ref ArtifactBucketName
+          INPUT_PREFIX: !Ref InputPrefix
+          OUTPUT_PREFIX: report-manifests
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObjectVersion
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${InputPrefix}/*'
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucketName}/report-manifests/*'
+      Events:
+        NewReport:
+          Type: S3
+          Properties:
+            Bucket: !Ref Artifacts
+            Events: s3:ObjectCreated:Put
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: !Sub '${InputPrefix}/'
+                  - Name: suffix
+                    Value: .json

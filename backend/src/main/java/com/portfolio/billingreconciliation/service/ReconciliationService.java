@@ -1,6 +1,8 @@
 package com.portfolio.billingreconciliation.service;
 
 import com.portfolio.billingreconciliation.domain.JobStatus;
+import com.portfolio.billingreconciliation.domain.ScenarioExecutionEntity;
+import com.portfolio.billingreconciliation.domain.ScenarioType;
 import com.portfolio.billingreconciliation.domain.ImportJobEntity;
 import com.portfolio.billingreconciliation.domain.ImportType;
 import com.portfolio.billingreconciliation.domain.OrderEntity;
@@ -10,6 +12,7 @@ import com.portfolio.billingreconciliation.domain.ReconciliationResultEntity;
 import com.portfolio.billingreconciliation.domain.ReconciliationRunEntity;
 import com.portfolio.billingreconciliation.domain.ReconciliationStatus;
 import com.portfolio.billingreconciliation.domain.RefundEntity;
+import com.portfolio.billingreconciliation.repository.AppLockRepository;
 import com.portfolio.billingreconciliation.repository.ImportJobRepository;
 import com.portfolio.billingreconciliation.repository.OrderRepository;
 import com.portfolio.billingreconciliation.repository.PaymentRepository;
@@ -17,11 +20,13 @@ import com.portfolio.billingreconciliation.repository.ProviderSettlementReposito
 import com.portfolio.billingreconciliation.repository.ReconciliationResultRepository;
 import com.portfolio.billingreconciliation.repository.ReconciliationRunRepository;
 import com.portfolio.billingreconciliation.repository.RefundRepository;
+import com.portfolio.billingreconciliation.repository.ScenarioExecutionRepository;
 import com.portfolio.billingreconciliation.web.dto.ReconciliationRunRequest;
 import com.portfolio.billingreconciliation.web.dto.ReconciliationRunResponse;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -31,11 +36,13 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CancellationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class ReconciliationService {
@@ -51,8 +58,15 @@ public class ReconciliationService {
     private final ImportJobRepository importJobRepository;
     private final ReconciliationEngine reconciliationEngine;
     private final AuditService auditService;
-    private final AppLockService appLockService;
+    private static final String ADMISSION_LOCK = "reconciliation-admission";
+    private static final String EXECUTION_LOCK = "reconciliation-execution";
+
+    private final AppLockRepository appLockRepository;
+    private final EntityManager entityManager;
+    private final TransactionTemplate transaction;
     private final MeterRegistry meterRegistry;
+    private final ScenarioExecutionRepository scenarios;
+    private final InvestigationCaseService investigationCases;
 
     public ReconciliationService(
             OrderRepository orderRepository,
@@ -64,8 +78,12 @@ public class ReconciliationService {
             ImportJobRepository importJobRepository,
             ReconciliationEngine reconciliationEngine,
             AuditService auditService,
-            AppLockService appLockService,
-            MeterRegistry meterRegistry) {
+            AppLockRepository appLockRepository,
+            EntityManager entityManager,
+            PlatformTransactionManager transactionManager,
+            MeterRegistry meterRegistry,
+            ScenarioExecutionRepository scenarios,
+            InvestigationCaseService investigationCases) {
         this.orderRepository = orderRepository;
         this.paymentRepository = paymentRepository;
         this.refundRepository = refundRepository;
@@ -75,176 +93,218 @@ public class ReconciliationService {
         this.importJobRepository = importJobRepository;
         this.reconciliationEngine = reconciliationEngine;
         this.auditService = auditService;
-        this.appLockService = appLockService;
+        this.appLockRepository = appLockRepository;
+        this.entityManager = entityManager;
+        this.transaction = new TransactionTemplate(transactionManager);
+        this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.meterRegistry = meterRegistry;
+        this.scenarios = scenarios;
+        this.investigationCases = investigationCases;
     }
 
-    @Transactional
     public ReconciliationRunResponse runReconciliation() {
-        return executeNewRun(new ReconciliationRunRequest(null, null, null, "UTC", 0, java.math.BigDecimal.ZERO.setScale(2)));
+        return executeNewRun(null);
     }
 
-    @Transactional
     public ReconciliationRunResponse startReconciliation(ReconciliationRunRequest request) {
+        return transaction.execute(status -> {
+            lockAdmission();
+            return enqueue(request);
+        });
+    }
+
+    void lockAdmission() {
+        appLockRepository.lockByName(ADMISSION_LOCK).orElseThrow();
+    }
+
+    // The caller holds the admission lock and owns the transaction that publishes this run.
+    ReconciliationRunResponse enqueue(ReconciliationRunRequest request) {
         if (runRepository.existsByStatus(JobStatus.STARTED)) {
             throw new ConflictException("A reconciliation run is already active.");
         }
         ReconciliationRunEntity run = prepareRun(request);
+        run.setRequestedBy(OperatorContext.actor());
         run.setProgressPercent(1);
-        run = runRepository.save(run);
-        String actor = OperatorContext.actor();
-        Long runId = run.getId();
-        auditService.record(
-                "RECONCILIATION_STARTED",
-                "RECONCILIATION_RUN",
-                runId.toString(),
-                "Reconciliation run queued for asynchronous execution.");
-        CompletableFuture.runAsync(() -> {
-            OperatorContext.setActor(actor);
-            try {
-                executeExistingRun(runId);
-            } finally {
-                OperatorContext.clear();
-            }
-        });
+        runRepository.save(run);
+        recordAudit(run, "RECONCILIATION_STARTED", "Reconciliation run queued for asynchronous execution.");
         return toResponse(run);
     }
 
-    @Transactional
     public ReconciliationRunResponse cancelRun(Long runId) {
-        ReconciliationRunEntity run = runRepository.findById(runId)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown reconciliation run: " + runId));
-        if (run.getStatus() != JobStatus.STARTED) {
+        return transaction.execute(status -> {
+            ReconciliationRunEntity run = lockRun(runId);
+            if (run.getStatus() == JobStatus.STARTED && !run.isCancelRequested()) {
+                run.setCancelRequested(true);
+                run.setErrorMessage("Cancellation requested by operator.");
+                recordAudit(run, "RECONCILIATION_CANCEL_REQUESTED", "Cancellation requested.");
+            }
             return toResponse(run);
-        }
-        run.setCancelRequested(true);
-        run.setErrorMessage("Cancellation requested by operator.");
-        ReconciliationRunEntity saved = runRepository.save(run);
-        auditService.record(
-                "RECONCILIATION_CANCEL_REQUESTED",
-                "RECONCILIATION_RUN",
-                runId.toString(),
-                "Cancellation requested.");
-        return toResponse(saved);
+        });
     }
 
     public ReconciliationRunResponse run(Long runId) {
         return runRepository.findById(runId)
                 .map(this::toResponse)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown reconciliation run: " + runId));
+                .orElseThrow(() -> new ResourceNotFoundException("Unknown reconciliation run: " + runId));
     }
 
-    @Transactional
     public ReconciliationRunResponse executeNewRun(ReconciliationRunRequest request) {
-        ReconciliationRunEntity run = runRepository.save(prepareRun(request));
-        return executeRun(run);
+        return executeExistingRun(startReconciliation(request).id());
     }
 
-    @Transactional
     public ReconciliationRunResponse executeExistingRun(Long runId) {
-        ReconciliationRunEntity run = runRepository.findById(runId)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown reconciliation run: " + runId));
-        return executeRun(run);
+        process(runId, true);
+        return run(runId);
     }
 
-    private ReconciliationRunResponse executeRun(ReconciliationRunEntity run) {
-        OffsetDateTime startedAt = OffsetDateTime.now();
-        appLockService.acquire(AppLockService.RECONCILIATION_EXECUTION, "reconciliation-run-" + run.getId());
-        log.info(
-                "event=reconciliation_started runId={} totalOrders={} totalPayments={} ruleVersion={} configHash={}",
-                run.getId(),
-                run.getTotalOrders(),
-                run.getTotalPayments(),
-                run.getRuleVersion(),
-                run.getConfigHash());
+    public void processPendingRun() {
+        runRepository.findFirstByStatusOrderByIdAsc(JobStatus.STARTED)
+                .ifPresent(run -> process(run.getId(), false));
+    }
 
+    private void process(Long runId, boolean waitForLock) {
         try {
-            if (run.isCancelRequested()) {
-                return cancel(run, startedAt);
-            }
-            run.setProgressPercent(15);
-            runRepository.saveAndFlush(run);
-            ReconciliationRuleConfig ruleConfig = new ReconciliationRuleConfig(
-                    run.getSettlementGraceDays(),
-                    run.getRefundToleranceAmount());
-            List<OrderEntity> orders = scopedOrders(run);
-            List<PaymentEntity> payments = scopedPayments(run);
-            List<RefundEntity> refunds = scopedRefunds(run);
-            List<ProviderSettlementEntity> settlements = scopedSettlements(run);
-            run.setTotalOrders(orders.size());
-            run.setTotalPayments(payments.size());
-            run.setProgressPercent(35);
-            runRepository.saveAndFlush(run);
-            if (runRepository.findById(run.getId()).orElseThrow().isCancelRequested()) {
-                return cancel(run, startedAt);
-            }
-            List<ReconciliationResultDraft> drafts = reconciliationEngine.reconcile(
-                    orders,
-                    payments,
-                    refunds,
-                    settlements,
-                    ruleConfig);
-
-            ReconciliationRunEntity savedRun = run;
-            List<ReconciliationResultEntity> results = drafts.stream()
-                    .map(draft -> toEntity(savedRun, draft))
-                    .toList();
-            run.setProgressPercent(70);
-            runRepository.saveAndFlush(run);
-            if (runRepository.findById(run.getId()).orElseThrow().isCancelRequested()) {
-                return cancel(run, startedAt);
-            }
-            resultRepository.saveAll(results);
-
-            int exceptions = (int) drafts.stream()
-                    .filter(draft -> draft.status() != ReconciliationStatus.MATCHED)
-                    .count();
-            int matched = (int) drafts.stream()
-                    .filter(draft -> draft.status() == ReconciliationStatus.MATCHED)
-                    .count();
-            run.setExceptionCount(exceptions);
-            run.setMatchedCount(matched);
-            run.setResultCount(drafts.size());
-            run.setProgressPercent(100);
-            finish(run, startedAt, JobStatus.COMPLETED);
-            ReconciliationRunEntity completed = runRepository.save(run);
-
-            auditService.record(
-                    "RECONCILIATION_COMPLETED",
-                    "RECONCILIATION_RUN",
-                    completed.getId().toString(),
-                    "Reconciliation run completed with " + exceptions + " exceptions.");
-            recordRunMetrics(completed);
-            log.info(
-                    "event=reconciliation_finished runId={} status={} matchedCount={} exceptionCount={} resultCount={} durationMs={}",
-                    completed.getId(),
-                    completed.getStatus(),
-                    completed.getMatchedCount(),
-                    completed.getExceptionCount(),
-                    completed.getResultCount(),
-                    completed.getDurationMs());
-            return toResponse(completed);
-        } catch (ConflictException ex) {
-            throw ex;
+            recordRunMetricsAfterCommit(transaction.execute(status -> {
+                if (waitForLock) {
+                    appLockRepository.lockByName(EXECUTION_LOCK).orElseThrow();
+                } else if (appLockRepository.tryLockByName(EXECUTION_LOCK).isEmpty()) {
+                    return null;
+                }
+                return processLockedRun(runId);
+            }));
         } catch (RuntimeException ex) {
-            finish(run, startedAt, JobStatus.FAILED);
-            run.setErrorMessage(limitMessage(ex.getMessage()));
-            ReconciliationRunEntity failed = runRepository.save(run);
-            auditService.record(
-                    "RECONCILIATION_FAILED",
-                    "RECONCILIATION_RUN",
-                    failed.getId().toString(),
-                    "Reconciliation run failed: " + limitMessage(ex.getMessage()));
-            recordRunMetrics(failed);
-            log.warn(
-                    "event=reconciliation_failed runId={} durationMs={} message=\"{}\"",
-                    failed.getId(),
-                    failed.getDurationMs(),
-                    limitMessage(ex.getMessage()));
-            return toResponse(failed);
-        } finally {
-            appLockService.release(AppLockService.RECONCILIATION_EXECUTION);
+            // A failed results transaction has rolled back before this terminal write.
+            recordRunMetricsAfterCommit(transaction.execute(status -> {
+                if (appLockRepository.tryLockByName(EXECUTION_LOCK).isEmpty()) {
+                    return null;
+                }
+                ReconciliationRunEntity run = lockRun(runId);
+                if (run.getStatus() != JobStatus.STARTED || run.getExecutionStartedAt() == null) {
+                    return null;
+                }
+                return asRequester(run, () -> endUnsuccessfulRun(run, limitMessage(ex.getMessage())));
+            }));
+            log.warn("Reconciliation worker could not complete run {}", runId, ex);
         }
+    }
+
+    private ReconciliationRunEntity processLockedRun(Long runId) {
+        ReconciliationRunEntity run = runRepository.findById(runId).orElseThrow(() -> new ResourceNotFoundException("Unknown reconciliation run: " + runId));
+        if (run.getStatus() != JobStatus.STARTED) {
+            return null;
+        }
+        return asRequester(run, () -> {
+            if (run.isCancelRequested() || run.getExecutionStartedAt() != null) {
+                return endUnsuccessfulRun(lockRun(runId), "Reconciliation work was interrupted before it committed.");
+            }
+            // Keep the work transaction free of run-row changes until finalization so cancellation can commit.
+            entityManager.detach(run);
+            int claimed = transaction.execute(status ->
+                    runRepository.markExecutionStarted(runId, JobStatus.STARTED, OffsetDateTime.now()));
+            if (claimed == 0) {
+                return endUnsuccessfulRun(lockRun(runId), "Reconciliation could not be claimed.");
+            }
+            return executeRun(run);
+        });
+    }
+
+    private ReconciliationRunEntity executeRun(ReconciliationRunEntity scope) {
+        Long runId = scope.getId();
+        ReconciliationRuleConfig ruleConfig = new ReconciliationRuleConfig(
+                scope.getSettlementGraceDays(), scope.getRefundToleranceAmount());
+        var scenario = scenarios.findByRunId(runId).orElse(null);
+        if (scenario != null) {
+            appLockRepository.lockByName(AppLockService.LEDGER_PROMOTION).orElseThrow();
+        }
+        String prefix = scenario == null ? null : ScenarioExecutionEntity.prefix(scenario.getId());
+        List<OrderEntity> orders = prefix == null ? scopedOrders(scope) : orderRepository.findByOrderIdStartingWith(prefix);
+        List<PaymentEntity> payments = prefix == null ? scopedPayments(scope) : paymentRepository.findByPaymentIdStartingWith(prefix);
+        List<RefundEntity> refunds = prefix == null ? scopedRefunds(scope) : refundRepository.findByRefundIdStartingWith(prefix);
+        List<ProviderSettlementEntity> settlements = prefix == null ? scopedSettlements(scope)
+                : settlementRepository.findBySettlementIdStartingWith(prefix);
+        if (scenario != null) {
+            ScenarioType type = scenario.getScenarioType();
+            if (orders.size() != 1 || payments.size() != (type == ScenarioType.DUPLICATE_PAYMENT ? 2 : 1)
+                    || refunds.size() != (type == ScenarioType.DUPLICATE_REFUND ? 2 : 0)
+                    || settlements.size() != (type == ScenarioType.MISSING_SETTLEMENT ? 0 : payments.size())) {
+                throw new IllegalStateException("Scenario inputs changed before reconciliation.");
+            }
+        }
+        if (!advanceProgress(runId, 35)) {
+            return endUnsuccessfulRun(lockRun(runId), "Reconciliation could not advance.");
+        }
+        List<ReconciliationResultDraft> drafts = reconciliationEngine.reconcile(
+                orders, payments, refunds, settlements, ruleConfig);
+        advanceProgress(runId, 70);
+        ReconciliationRunEntity run = lockRun(runId);
+        if (run.isCancelRequested()) {
+            return endUnsuccessfulRun(run, null);
+        }
+
+        if (scenario != null && (drafts.size() != 1 || drafts.getFirst().status() != scenario.getScenarioType().expectedStatus())) {
+            throw new IllegalStateException("Scenario did not produce its expected discrepancy.");
+        }
+        var savedResults = resultRepository.saveAll(drafts.stream().map(draft -> toEntity(run, draft)).toList());
+        var exceptionsToInvestigate = savedResults.stream()
+                .filter(result -> result.getStatus() != ReconciliationStatus.MATCHED).toList();
+        if (!exceptionsToInvestigate.isEmpty()) {
+            investigationCases.materialize(exceptionsToInvestigate, scenario,
+                    new LedgerEvidence(orders, payments, refunds, settlements));
+        }
+        int exceptions = (int) drafts.stream()
+                .filter(draft -> draft.status() != ReconciliationStatus.MATCHED)
+                .count();
+        run.setTotalOrders(orders.size());
+        run.setTotalPayments(payments.size());
+        run.setExceptionCount(exceptions);
+        run.setMatchedCount(drafts.size() - exceptions);
+        run.setResultCount(drafts.size());
+        run.setProgressPercent(100);
+        finish(run, JobStatus.COMPLETED);
+        recordAudit(run, "RECONCILIATION_COMPLETED", "Reconciliation run completed with " + exceptions + " exceptions.");
+        return run;
+    }
+
+    private boolean advanceProgress(Long runId, int progress) {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("Reconciliation worker thread was interrupted.");
+        }
+        return transaction.execute(status ->
+                runRepository.updateProgress(runId, JobStatus.STARTED, progress, OffsetDateTime.now())) > 0;
+    }
+
+    private ReconciliationRunEntity endUnsuccessfulRun(ReconciliationRunEntity run, String reason) {
+        if (run.isCancelRequested()) {
+            finish(run, JobStatus.CANCELLED);
+            run.setErrorMessage("Run was cancelled before completion.");
+            recordAudit(run, "RECONCILIATION_CANCELLED", "Reconciliation run cancelled.");
+        } else {
+            finish(run, JobStatus.FAILED);
+            run.setErrorMessage(reason);
+            recordAudit(run, "RECONCILIATION_FAILED", "Reconciliation run failed: " + reason);
+        }
+        return run;
+    }
+
+    private ReconciliationRunEntity lockRun(Long runId) {
+        return runRepository.lockById(runId)
+                .orElseThrow(() -> new ResourceNotFoundException("Unknown reconciliation run: " + runId));
+    }
+
+    private ReconciliationRunEntity asRequester(ReconciliationRunEntity run,
+            java.util.function.Supplier<ReconciliationRunEntity> action) {
+        String previousActor = OperatorContext.actor();
+        OperatorContext.setActor(run.getRequestedBy());
+        try {
+            return action.get();
+        } finally {
+            OperatorContext.setActor(previousActor);
+        }
+    }
+
+    private void recordAudit(ReconciliationRunEntity run, String action, String reason) {
+        auditService.record(action, "RECONCILIATION_RUN", run.getId().toString(), reason);
     }
 
     public ReconciliationRunResponse latestRun() {
@@ -322,14 +382,20 @@ public class ReconciliationService {
                 run.getConfigHash());
     }
 
-    private void finish(ReconciliationRunEntity run, OffsetDateTime startedAt, JobStatus status) {
+    private void finish(ReconciliationRunEntity run, JobStatus status) {
+        OffsetDateTime startedAt = run.getExecutionStartedAt() == null ? run.getStartedAt() : run.getExecutionStartedAt();
         OffsetDateTime finishedAt = OffsetDateTime.now();
         run.setFinishedAt(finishedAt);
-        run.setDurationMs(Duration.between(startedAt, finishedAt).toMillis());
+        run.setDurationMs(Math.max(0L, Duration.between(startedAt, finishedAt).toMillis()));
         run.setStatus(status);
     }
 
-    private void recordRunMetrics(ReconciliationRunEntity run) {
+    private void recordRunMetricsAfterCommit(ReconciliationRunEntity run) {
+        if (run == null) {
+            return;
+        }
+        log.info("event=reconciliation_finished runId={} status={} resultCount={} durationMs={}",
+                run.getId(), run.getStatus(), run.getResultCount(), run.getDurationMs());
         Timer.builder("billing.reconciliation.duration")
                 .description("Reconciliation run duration")
                 .tag("status", run.getStatus().name())
@@ -345,20 +411,6 @@ public class ReconciliationService {
                 .increment(run.getExceptionCount());
     }
 
-    private ReconciliationRunResponse cancel(ReconciliationRunEntity run, OffsetDateTime startedAt) {
-        run.setProgressPercent(Math.max(run.getProgressPercent(), 1));
-        finish(run, startedAt, JobStatus.CANCELLED);
-        run.setErrorMessage("Run was cancelled before completion.");
-        ReconciliationRunEntity cancelled = runRepository.save(run);
-        auditService.record(
-                "RECONCILIATION_CANCELLED",
-                "RECONCILIATION_RUN",
-                cancelled.getId().toString(),
-                "Reconciliation run cancelled.");
-        recordRunMetrics(cancelled);
-        return toResponse(cancelled);
-    }
-
     private List<OrderEntity> scopedOrders(ReconciliationRunEntity run) {
         ZoneId zone = zone(run.getCutoffTimezone());
         return orderRepository.findAll().stream()
@@ -369,20 +421,20 @@ public class ReconciliationService {
     }
 
     private List<PaymentEntity> scopedPayments(ReconciliationRunEntity run) {
-        return paymentRepository.findAll().stream()
+        return paymentRepository.findEffective().stream()
                 .filter(payment -> run.getProvider() == null || run.getProvider().equals(payment.getProvider()))
                 .filter(payment -> run.getScopeCurrency() == null || run.getScopeCurrency().equals(payment.getCurrency()))
                 .toList();
     }
 
     private List<RefundEntity> scopedRefunds(ReconciliationRunEntity run) {
-        return refundRepository.findAll().stream()
+        return refundRepository.findEffective().stream()
                 .filter(refund -> run.getScopeCurrency() == null || run.getScopeCurrency().equals(refund.getCurrency()))
                 .toList();
     }
 
     private List<ProviderSettlementEntity> scopedSettlements(ReconciliationRunEntity run) {
-        return settlementRepository.findAll().stream()
+        return settlementRepository.findEffective().stream()
                 .filter(settlement -> run.getProvider() == null || run.getProvider().equals(settlement.getProvider()))
                 .filter(settlement -> run.getScopeCurrency() == null || run.getScopeCurrency().equals(settlement.getCurrency()))
                 .toList();

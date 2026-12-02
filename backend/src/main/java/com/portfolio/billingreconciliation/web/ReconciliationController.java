@@ -5,6 +5,7 @@ import com.portfolio.billingreconciliation.web.dto.ReconciliationRunRequest;
 import com.portfolio.billingreconciliation.web.dto.ReconciliationRunResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -42,7 +43,8 @@ public class ReconciliationController {
 
     @GetMapping("/latest")
     @Operation(summary = "Get latest reconciliation run")
-    public ReconciliationRunResponse latest() {
-        return reconciliationService.latestRun();
+    public ResponseEntity<ReconciliationRunResponse> latest() {
+        var run = reconciliationService.latestRun();
+        return run == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(run);
     }
 }

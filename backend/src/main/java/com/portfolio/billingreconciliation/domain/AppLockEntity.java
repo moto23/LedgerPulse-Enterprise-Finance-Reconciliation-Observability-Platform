@@ -36,6 +36,11 @@ public class AppLockEntity {
         updatedAt = OffsetDateTime.now();
     }
 
+    private long ledgerRevision;
+
+    public long getLedgerRevision() { return ledgerRevision; }
+    public void advanceLedgerRevision() { ledgerRevision++; }
+
     public String getLockName() {
         return lockName;
     }

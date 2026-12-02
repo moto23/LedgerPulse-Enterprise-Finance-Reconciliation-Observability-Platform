@@ -1,0 +1,1 @@
+Synthetic LedgerPulse policy. Check expected dates and provider settlement records. A late or missing settlement calls for source evidence review. Do not backdate or invent a settlement.

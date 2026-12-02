@@ -9,6 +9,8 @@ import uuid
 from pathlib import Path
 from urllib import request
 
+from api_session import authenticated_opener
+
 
 FILES = [
     ("orders", "orders.csv"),
@@ -18,7 +20,7 @@ FILES = [
 ]
 
 
-def post_multipart(url: str, path: Path) -> dict:
+def post_multipart(opener, url: str, path: Path) -> dict:
     boundary = f"----billing-demo-{uuid.uuid4().hex}"
     body = bytearray()
     body.extend(f"--{boundary}\r\n".encode())
@@ -30,29 +32,30 @@ def post_multipart(url: str, path: Path) -> dict:
     req = request.Request(url, data=bytes(body), method="POST")
     req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
     req.add_header("Content-Length", str(len(body)))
-    with request.urlopen(req, timeout=120) as response:
+    with opener.open(req, timeout=120) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
-def post_json(url: str) -> dict:
-    req = request.Request(url, data=b"", method="POST")
-    with request.urlopen(req, timeout=120) as response:
+def post_json(opener, url: str) -> dict:
+    req = request.Request(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+    with opener.open(req, timeout=120) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
 def main() -> None:
     args = parse_args()
+    opener = authenticated_opener(args.base_url)
     data_dir = Path(args.data_dir)
     for import_type, filename in FILES:
         path = data_dir / filename
         if not path.exists():
             raise SystemExit(f"Missing {path}. Run generate_sample_data.py first.")
-        result = post_multipart(f"{args.base_url}/api/imports/{import_type}", path)
+        result = post_multipart(opener, f"{args.base_url}/api/imports/{import_type}", path)
         print(f"{result['importType']}: {result['rowsProcessed']:,} rows")
 
     if args.run:
-        run = post_json(f"{args.base_url}/api/reconciliation-runs")
-        print(f"Run #{run['id']}: {run['exceptionCount']:,} exceptions")
+        run = post_json(opener, f"{args.base_url}/api/reconciliation-runs")
+        print(f"Run #{run['id']} accepted ({run['status']})")
 
 
 def parse_args() -> argparse.Namespace:

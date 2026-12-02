@@ -1,0 +1,1 @@
+Synthetic LedgerPulse policy. Compare captures for the same order, provider identifiers and linked settlements. A duplicate capture is a hypothesis until the evidence supports it. Consider only the verified synthetic reversal offered by the simulator.

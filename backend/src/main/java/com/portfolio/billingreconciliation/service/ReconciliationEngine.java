@@ -11,7 +11,6 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -105,7 +104,7 @@ public class ReconciliationEngine {
                     money(order.getAmount()),
                     money(paid),
                     refundedAmount(refunds),
-                    money(paid.subtract(order.getAmount())),
+                    money(difference(paid, order.getAmount())),
                     order.getCurrency(),
                     order.getExpectedSettlementDate(),
                     latestSettlement(payments, settlementsByPaymentId));
@@ -253,7 +252,7 @@ public class ReconciliationEngine {
             return new RefundProblem("Refund currency does not match the order currency.", refundedAmount);
         }
 
-        BigDecimal excessRefund = refundedAmount.subtract(payment.getAmount());
+        BigDecimal excessRefund = difference(refundedAmount, payment.getAmount());
         if (excessRefund.compareTo(ruleConfig.refundToleranceAmount()) > 0) {
             return new RefundProblem("Refund amount exceeds the captured payment amount.", money(excessRefund));
         }
@@ -285,10 +284,8 @@ public class ReconciliationEngine {
     private OffsetDateTime latestSettlement(
             List<PaymentEntity> payments,
             Map<String, List<ProviderSettlementEntity>> settlementsByPaymentId) {
-        Set<String> paymentIds = payments.stream().map(PaymentEntity::getPaymentId).collect(Collectors.toCollection(HashSet::new));
-        return settlementsByPaymentId.entrySet().stream()
-                .filter(entry -> paymentIds.contains(entry.getKey()))
-                .flatMap(entry -> entry.getValue().stream())
+        return payments.stream().map(PaymentEntity::getPaymentId).distinct()
+                .flatMap(id -> settlementsByPaymentId.getOrDefault(id, List.of()).stream())
                 .map(ProviderSettlementEntity::getSettledAt)
                 .max(Comparator.naturalOrder())
                 .orElse(null);
@@ -300,7 +297,11 @@ public class ReconciliationEngine {
                 .reduce(ZERO, BigDecimal::add));
     }
 
-    private BigDecimal money(BigDecimal value) {
+    static BigDecimal difference(BigDecimal observed, BigDecimal baseline) {
+        return observed.subtract(baseline);
+    }
+
+    static BigDecimal money(BigDecimal value) {
         if (value == null) {
             return null;
         }

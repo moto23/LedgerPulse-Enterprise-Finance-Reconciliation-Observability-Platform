@@ -40,3 +40,7 @@ At larger scale, a production system would likely add:
 CSV export applies formula escaping and regular CSV escaping per row while streaming. This protects spreadsheet users and avoids creating a large `String` for the whole report.
 
 The compatibility service method that returns a `String` is kept for focused unit/contract tests, but the public REST endpoint uses streaming.
+
+## Phase 4A.1 profile
+
+The measured 50K bottleneck was a Java settlement lookup. It scanned every map entry for an order's payment IDs. Direct keyed lookup removed that traversal. The 100K PostgreSQL plans used sequential reads for the unscoped order load and a parallel scan for the broad latest-run aggregate. Both completed in under 100 ms with warm buffers. The worker was later sampled in Hibernate identity inserts. No index, batch or transaction changes were included in the measured optimization. [Measurements and scope](performance-analysis.md#phase-4a1-benchmark-ladder)

@@ -1,6 +1,7 @@
 package com.portfolio.billingreconciliation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.portfolio.billingreconciliation.domain.ImportType;
 import com.portfolio.billingreconciliation.domain.OrderEntity;
@@ -9,7 +10,15 @@ import com.portfolio.billingreconciliation.repository.ImportJobRepository;
 import com.portfolio.billingreconciliation.repository.OrderRepository;
 import com.portfolio.billingreconciliation.service.CsvImportService;
 import com.portfolio.billingreconciliation.web.dto.ImportJobResponse;
+import com.portfolio.billingreconciliation.repository.AuditLogRepository;
+import com.portfolio.billingreconciliation.service.ConflictException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,8 +45,12 @@ class CsvImportServiceIntegrationTest {
     @Autowired
     private ImportJobRepository importJobRepository;
 
+    @Autowired
+    private AuditLogRepository auditLogRepository;
+
     @BeforeEach
     void cleanDatabase() {
+        auditLogRepository.deleteAllInBatch();
         importErrorRepository.deleteAllInBatch();
         importJobRepository.deleteAllInBatch();
         orderRepository.deleteAllInBatch();
@@ -76,6 +89,7 @@ class CsvImportServiceIntegrationTest {
 
     @Test
     void skipsCompletedDuplicateImportBySourceBatchId() {
+        orderRepository.save(order("OLD"));
         MockMultipartFile file = new MockMultipartFile(
                 "file",
                 "orders.csv",
@@ -95,6 +109,95 @@ class CsvImportServiceIntegrationTest {
         assertThat(importJobRepository.count()).isEqualTo(1);
         assertThat(orderRepository.count()).isEqualTo(1);
         assertThat(orderRepository.existsByOrderId("ORD-IDEMPOTENT")).isTrue();
+    }
+
+    @Test
+    void databaseFailureAfterFirstFlushedBatchRestoresOriginalLedger() {
+        orderRepository.save(order("OLD"));
+        StringBuilder rows = new StringBuilder(HEADER);
+        for (int i = 0; i < 1000; i++) {
+            rows.append(row("NEW-" + i));
+        }
+        rows.append(row("NEW-0"));
+        var file = new MockMultipartFile("file", "orders.csv", "text/csv",
+                rows.toString().getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> csvImportService.importFile(ImportType.ORDERS, file))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasRootCauseInstanceOf(java.sql.SQLException.class);
+
+        assertThat(orderRepository.findAll()).extracting(OrderEntity::getOrderId).containsExactly("OLD");
+        var job = importJobRepository.findAll().getFirst();
+        assertThat(job.getStatus().name()).isEqualTo("FAILED");
+        assertThat(job.getErrorCount()).isPositive();
+        assertThat(auditLogRepository.findAll()).singleElement().satisfies(event -> {
+            assertThat(event.getAction()).isEqualTo("IMPORT_FAILED");
+            assertThat(event.getEntityId()).isEqualTo(job.getId().toString());
+        });
+    }
+
+    @Test
+    void repeatedRejectedBatchRecordsEachFailureAndCanBeCorrected() {
+        orderRepository.save(order("OLD"));
+        var invalid = new MockMultipartFile("file", "orders.csv", "text/csv",
+                (HEADER + row("BAD").replace("100.00", "invalid")).getBytes(StandardCharsets.UTF_8));
+        for (int i = 0; i < 2; i++) {
+            assertThat(csvImportService.importFile(ImportType.ORDERS, invalid, "retry").status()).isEqualTo("FAILED");
+        }
+        assertThat(auditLogRepository.findAll()).extracting(event -> event.getAction())
+                .containsExactly("IMPORT_VALIDATION_FAILED", "IMPORT_VALIDATION_FAILED");
+        assertThat(orderRepository.findAll()).extracting(OrderEntity::getOrderId).containsExactly("OLD");
+        var corrected = new MockMultipartFile("file", "orders.csv", "text/csv",
+                (HEADER + row("CORRECTED")).getBytes(StandardCharsets.UTF_8));
+        assertThat(csvImportService.importFile(ImportType.ORDERS, corrected, "retry").status()).isEqualTo("COMPLETED");
+        assertThat(orderRepository.findAll()).extracting(OrderEntity::getOrderId).containsExactly("CORRECTED");
+    }
+
+    private static final String HEADER =
+            "order_id,customer_id,order_created_at,amount,currency,expected_settlement_date\n";
+
+    private static String row(String id) {
+        return id + ",CUS-001,2026-01-01T10:00:00Z,100.00,USD,2026-01-03\n";
+    }
+
+    @Test
+    void competingImportSeesOnlyCommittedLedgerDuringReplacement() throws Exception {
+        orderRepository.save(order("OLD"));
+        var deleted = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var file = new MockMultipartFile("file", "orders.csv", "text/csv",
+                (HEADER + row("NEW")).getBytes(StandardCharsets.UTF_8)) {
+            private int passes;
+
+            @Override
+            public InputStream getInputStream() throws IOException {
+                if (++passes == 2) {
+                    deleted.countDown();
+                    try {
+                        if (!resume.await(20, TimeUnit.SECONDS)) {
+                            throw new IOException("Timed out waiting for competing request");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(ex);
+                    }
+                }
+                return super.getInputStream();
+            }
+        };
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(() -> csvImportService.importFile(ImportType.ORDERS, file, "first"));
+            try {
+                assertThat(deleted.await(20, TimeUnit.SECONDS)).isTrue();
+                assertThat(orderRepository.findAll()).extracting(OrderEntity::getOrderId).containsExactly("OLD");
+                assertThatThrownBy(() -> csvImportService.importFile(ImportType.ORDERS, file, "second"))
+                        .isInstanceOf(ConflictException.class);
+            } finally {
+                resume.countDown();
+            }
+            assertThat(first.get(20, TimeUnit.SECONDS).status()).isEqualTo("COMPLETED");
+        }
+        assertThat(orderRepository.findAll()).extracting(OrderEntity::getOrderId).containsExactly("NEW");
     }
 
     private OrderEntity order(String orderId) {

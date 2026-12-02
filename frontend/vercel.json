@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "fluid": true,
+  "installCommand": "npm ci",
+  "buildCommand": "VITE_DEPLOYMENT_SPLIT=true npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/gateway.mjs": { "maxDuration": 280 }
+  },
+  "rewrites": [
+    { "source": "/api/:path((?!gateway$).+)", "destination": "/api/gateway?__ledgerpulse_route=:path" },
+    { "source": "/sign-in", "destination": "/index.html" },
+    { "source": "/studio", "destination": "/index.html" },
+    { "source": "/studio/:path*", "destination": "/index.html" }
+  ]
+}

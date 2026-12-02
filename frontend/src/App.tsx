@@ -14,9 +14,17 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ChangeEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent, ReactNode } from 'react';
+import InvestigationStudio from './studio/InvestigationStudio';
+import LandingPage from './landing/LandingPage';
+import type { ShowcaseScenario } from './landing/showcaseScenarios';
+import { navigateStudio, useStudioLocation } from './studio/studioState';
+import AccountAccess from './auth/AccountAccess';
+import type { Registration } from './api';
+import ProfileMenu, { type ProfileActions } from './auth/ProfileMenu';
 import {
+  ApiError,
   AuditLog,
   DashboardSummary,
   ExceptionWorkflowEvent,
@@ -38,7 +46,14 @@ import {
   getWorkflowEvents,
   runReconciliation,
   updateException,
-  uploadCsv
+  uploadCsv,
+  waitForDemoBackend,
+  getCurrentUser,
+  signIn,
+  registerAccount,
+  signOut,
+  startDemo,
+  UserSession
 } from './api';
 
 const STATUSES = [
@@ -89,7 +104,143 @@ const EMPTY_RUN_REQUEST: ReconciliationRunRequest = {
   refundToleranceAmount: 0
 };
 
+const SPLIT_DEPLOYMENT = import.meta.env.VITE_DEPLOYMENT_SPLIT === 'true';
+
 export default function App() {
+  const location = useStudioLocation();
+  const pathname = location.split('?')[0];
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [startingBackend, setStartingBackend] = useState(false);
+  const [message, setMessage] = useState('');
+  const [demoMessage, setDemoMessage] = useState('');
+  const sessionChange = useRef(false);
+  const sessionVersion = useRef(0);
+  const checkSession = !SPLIT_DEPLOYMENT || pathname !== '/';
+
+  useEffect(() => {
+    if (!checkSession) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const current = sessionVersion.current;
+    const isCurrent = () => !controller.signal.aborted && current === sessionVersion.current;
+    getCurrentUser(AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
+      .then(session => { if (isCurrent()) setUser(session); })
+      .catch((error: Error) => { if (isCurrent()) setMessage(error.message); })
+      .finally(() => { if (isCurrent()) setLoading(false); });
+    const expireSession = () => {
+      setUser(null);
+      setMessage('Session expired. Sign in again or start a new demo.');
+    };
+    window.addEventListener('ledgerpulse-session-expired', expireSession);
+    return () => {
+      controller.abort();
+      window.removeEventListener('ledgerpulse-session-expired', expireSession);
+    };
+  }, [checkSession]);
+
+  async function changeSession(action: () => Promise<UserSession | null>, launchFromLanding?: ShowcaseScenario) {
+    if (sessionChange.current) return false;
+    sessionChange.current = true;
+    sessionVersion.current += 1;
+    setBusy(true);
+    setMessage('');
+    setDemoMessage('');
+    try {
+      const session = await action();
+      setUser(session);
+      if (session && launchFromLanding) {
+        navigateStudio(session.demo || session.profileEditable || session.workspaceId === 'synthetic_training'
+          ? '/studio/scenarios?scenario=' + encodeURIComponent(launchFromLanding)
+          : '/studio/cases');
+        window.scrollTo(0, 0);
+      } else if (session && pathname === '/sign-in') {
+        navigateStudio('/studio/cases', true);
+      }
+      return true;
+    } catch (error) {
+      if (launchFromLanding) {
+        const status = error instanceof ApiError ? error.status : null;
+        setDemoMessage(status === 429 ? (error as ApiError).message
+          : status === 503 ? (SPLIT_DEPLOYMENT && error instanceof ApiError ? error.message : 'The isolated demo is currently unavailable.')
+          : status === 502 ? 'The demo gateway could not reach the requested API. Try again shortly.'
+          : status === 410 ? 'This demo attempt expired. Launch again to start a fresh workspace.'
+          : 'Could not open the demo. Check your connection and try again.');
+      } else setMessage((error as Error).message);
+      return false;
+    } finally {
+      sessionChange.current = false;
+      setLoading(false);
+      setBusy(false);
+    }
+  }
+
+  function launchDemo(scenario: ShowcaseScenario) {
+    void changeSession(prepareDemoSession, scenario);
+  }
+
+  async function ensureBackendReady() {
+    if (SPLIT_DEPLOYMENT) {
+      setStartingBackend(true);
+      try {
+        await waitForDemoBackend();
+      } finally {
+        setStartingBackend(false);
+      }
+    }
+  }
+
+  async function prepareDemoSession() {
+    await ensureBackendReady();
+    const signal = AbortSignal.timeout(60_000);
+    // Recover an acknowledged session first. The attempt cookie covers a lost acknowledgment.
+    return await getCurrentUser(signal) ?? await startDemo(signal);
+  }
+
+  function handleSignIn(identifier: string, password: string, remember: boolean) {
+    void changeSession(async () => {
+      await ensureBackendReady();
+      return signIn(identifier, password, remember);
+    });
+  }
+
+  function handleRegister(details: Registration) {
+    return changeSession(async () => {
+      await ensureBackendReady();
+      return registerAccount(details);
+    });
+  }
+
+  if (pathname === '/') {
+    return <LandingPage session={user} busy={busy} starting={startingBackend} error={demoMessage} onLaunch={launchDemo} />;
+  }
+
+  if (user) {
+    const Surface = pathname === '/studio/operations' ? Workspace : InvestigationStudio;
+    return <Surface key={user.workspaceId + ':' + user.username} user={user}
+      onSignOut={() => changeSession(async () => { await signOut(); navigateStudio('/sign-in', true); return null; })}
+      onProfileUpdate={setUser} onCredentialsChanged={() => {
+        sessionVersion.current += 1;
+        setUser(null);
+        setMessage('Password changed. Sign in again on this device.');
+        navigateStudio('/sign-in', true);
+      }}
+      sessionBusy={busy} sessionMessage={message} />;
+  }
+
+  return <AccountAccess loading={loading} busy={busy} starting={startingBackend} message={message}
+    onSignIn={handleSignIn} onRegister={handleRegister} onModeChange={() => setMessage('')}
+    onDemo={() => void changeSession(prepareDemoSession)} />;
+}
+
+function Workspace({ user, sessionMessage, ...profile }: ProfileActions & {
+  user: UserSession;
+  sessionMessage: string;
+}) {
+  const manager = user.role === 'MANAGER';
   const [summary, setSummary] = useState<DashboardSummary>(EMPTY_SUMMARY);
   const [exceptions, setExceptions] = useState<ExceptionPage>({
     items: [],
@@ -110,35 +261,42 @@ export default function App() {
   const [selected, setSelected] = useState<ExceptionRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const loadVersion = useRef(0);
 
   const refresh = useCallback(async () => {
-    const [summaryData, exceptionData, jobData, qualityData, auditData, latestRun] = await Promise.all([
+    const version = ++loadVersion.current;
+    try {
+      const [summaryData, exceptionData, jobData, qualityData, auditData, latestRun] = await Promise.all([
       getSummary(),
       getExceptions({ status, operationalStatus, search, page, size: 50 }),
       getImportJobs(),
       getImportQuality(),
-      getAuditLogs(),
+      manager ? getAuditLogs() : Promise.resolve([]),
       getLatestRun()
-    ]);
-    setSummary(summaryData);
-    setExceptions(exceptionData);
-    setJobs(jobData);
-    setImportQuality(qualityData);
-    setAuditLogs(auditData);
-    setLatestRun(latestRun);
-    if (latestRun) {
-      setMessage(
-        `Latest run #${latestRun.id}: ${latestRun.status.toLowerCase()}, ${latestRun.exceptionCount.toLocaleString()} exceptions, ${latestRun.progressPercent}% complete`
-      );
+      ]);
+      if (version !== loadVersion.current) return;
+      setSummary(summaryData);
+      setExceptions(exceptionData);
+      setJobs(jobData);
+      setImportQuality(qualityData);
+      setAuditLogs(auditData);
+      setLatestRun(latestRun);
+      setLoadState('ready');
+    } catch (error) {
+      if (version !== loadVersion.current) return;
+      setLoadState('unavailable');
+      setMessage(error instanceof Error ? error.message : 'Operations could not load.');
     }
-  }, [operationalStatus, page, search, status]);
+  }, [manager, operationalStatus, page, search, status]);
 
   useEffect(() => {
-    refresh().catch((error: Error) => setMessage(error.message));
+    const timer = window.setTimeout(() => void refresh(), 250);
+    return () => { window.clearTimeout(timer); loadVersion.current += 1; };
   }, [refresh]);
 
   useEffect(() => {
-    if (latestRun?.status !== 'STARTED') return;
+    if (loadState !== 'ready' || latestRun?.status !== 'STARTED') return;
     const timer = window.setInterval(async () => {
       try {
         const run = await getRun(latestRun.id);
@@ -148,10 +306,11 @@ export default function App() {
         }
       } catch (error) {
         setMessage((error as Error).message);
+        setLoadState('unavailable');
       }
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [latestRun?.id, latestRun?.status, refresh]);
+  }, [latestRun?.id, latestRun?.status, loadState, refresh]);
 
   const breakdownMax = useMemo(() => {
     const values = Object.values(summary.statusBreakdown);
@@ -223,24 +382,30 @@ export default function App() {
   }
 
   return (
-    <main className="app-shell">
+    <main className="app-shell lp-operations">
       <header className="topbar">
         <div>
-          <p className="eyebrow">Billing operations</p>
           <h1>Reconciliation Control Center</h1>
         </div>
         <div className="topbar-actions">
-          <button className="icon-button ghost" onClick={() => refresh()} disabled={busy} title="Refresh dashboard">
-            <RefreshCw size={18} />
-          </button>
-          <button className="primary-button" onClick={handleRun} disabled={busy}>
-            <Play size={17} />
-            Run reconciliation
+          <a className="icon-button ghost" href="/studio/cases" onClick={event => {
+            if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault();
+              navigateStudio('/studio/cases');
+            }
+          }}>Investigation studio</a>
+          <ProfileMenu user={user} {...profile} />
+          <button className="icon-button ghost" onClick={() => { setMessage(''); void refresh(); }} disabled={busy} aria-label="Refresh Operations">
+            <RefreshCw size={18} /> Refresh
           </button>
         </div>
       </header>
 
-      {message && <div className="message-strip">{message}</div>}
+      {(sessionMessage || message) && <div className="message-strip" role="status">{sessionMessage || message}</div>}
+      {loadState !== 'ready' ? <section className="panel" aria-live="polite">
+        <h2>{loadState === 'loading' ? 'Loading Operations…' : 'Operations data unavailable'}</h2>
+        {loadState === 'unavailable' && <p>Refresh to load the latest reconciliation and import data.</p>}
+      </section> : <>
 
       <section className="panel run-control-panel">
         <div className="panel-heading">
@@ -541,7 +706,7 @@ export default function App() {
         </div>
       </section>
 
-      <section className="panel audit-panel">
+      {manager && <section className="panel audit-panel">
         <div className="panel-heading">
           <h2>Audit trail</h2>
           <span>{auditLogs.length} recent events</span>
@@ -555,11 +720,12 @@ export default function App() {
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
       {selected && (
         <DetailPanel
           row={selected}
+          manager={manager}
           onClose={() => setSelected(null)}
           onSaved={(row) => {
             setSelected(row);
@@ -571,6 +737,7 @@ export default function App() {
           }}
         />
       )}
+      </>}
     </main>
   );
 }
@@ -599,16 +766,19 @@ function MetricCard({
 
 function DetailPanel({
   row,
+  manager,
   onClose,
   onSaved
 }: {
   row: ExceptionRow;
+  manager: boolean;
   onClose: () => void;
   onSaved: (row: ExceptionRow) => void;
 }) {
   const [operationalStatus, setOperationalStatus] = useState(row.operationalStatus);
   const [assignee, setAssignee] = useState(row.assignee ?? '');
   const [operationsNote, setOperationsNote] = useState(row.operationsNote ?? '');
+  const readOnly = !manager && (row.operationalStatus === 'RESOLVED' || row.operationalStatus === 'WAIVED');
   const [resolutionReason, setResolutionReason] = useState(row.resolutionReason ?? '');
   const [events, setEvents] = useState<ExceptionWorkflowEvent[]>([]);
   const [saving, setSaving] = useState(false);
@@ -709,7 +879,7 @@ function DetailPanel({
         <label>
           <span>Workflow status</span>
           <select value={operationalStatus} onChange={(event) => setOperationalStatus(event.target.value)}>
-            {OPERATIONAL_STATUSES.map((item) => (
+            {OPERATIONAL_STATUSES.filter((item) => manager || readOnly || item === 'OPEN' || item === 'INVESTIGATING').map((item) => (
               <option key={item} value={item}>
                 {labelStatus(item)}
               </option>
@@ -729,7 +899,7 @@ function DetailPanel({
           <textarea value={resolutionReason} onChange={(event) => setResolutionReason(event.target.value)} rows={3} />
         </label>
         {error && <p className="form-error">{error}</p>}
-        <button className="primary-button" onClick={handleSave} disabled={saving}>
+        <button className="primary-button" onClick={handleSave} disabled={saving || readOnly}>
           Save workflow
         </button>
       </div>

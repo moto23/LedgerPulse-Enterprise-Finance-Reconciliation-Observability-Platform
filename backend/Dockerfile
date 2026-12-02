@@ -1,12 +1,14 @@
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS build
 WORKDIR /app
 COPY pom.xml .
 RUN mvn -q -DskipTests dependency:go-offline
-COPY src ./src
+COPY src/main ./src/main
 RUN mvn -q -DskipTests package
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21-jre@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2eb18fcc7888740492ec7
 WORKDIR /app
 COPY --from=build /app/target/billing-reconciliation-demo-0.1.0.jar app.jar
-EXPOSE 8080
+RUN mkdir -p /app/.ledgerpulse-artifacts && chown 10001:10001 /app/.ledgerpulse-artifacts
+USER 10001:10001
+EXPOSE 8080/tcp
 ENTRYPOINT ["java", "-jar", "app.jar"]

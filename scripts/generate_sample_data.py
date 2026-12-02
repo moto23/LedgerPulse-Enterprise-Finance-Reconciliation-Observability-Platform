@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import random
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -254,6 +255,20 @@ def generate(args: argparse.Namespace) -> None:
         settlements,
     )
 
+    if args.expected_breakdown:
+        # These are the fixture assignments under an unscoped run with zero
+        # settlement grace and refund tolerance, independent of the engine.
+        expected = {
+            "UNMATCHED_ORDER": len(missing),
+            "DUPLICATE_PAYMENT": len(duplicates),
+            "AMOUNT_MISMATCH": len(amount_mismatches) + len(currency_mismatches),
+            "REFUND_MISMATCH": len(refund_mismatches),
+            "SETTLEMENT_DELAYED": len(settlement_delays),
+        }
+        expected["MATCHED"] = len(orders) - sum(expected.values())
+        expected["ORPHAN_PAYMENT"] = sum(row.order_id not in order_by_id for row in payments)
+        (output / "expected-breakdown.json").write_text(json.dumps(expected, indent=2) + "\n", encoding="utf-8")
+
     print(f"Wrote {len(orders):,} orders")
     print(f"Wrote {len(payments):,} payments")
     print(f"Wrote {len(refunds):,} refunds")
@@ -308,6 +323,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--orders", type=int, default=50_000, help="Number of order rows to generate.")
     parser.add_argument("--payments", type=int, default=48_000, help="Minimum number of payment rows to generate.")
     parser.add_argument("--seed", type=int, default=20260607, help="Deterministic random seed.")
+    parser.add_argument("--expected-breakdown", action="store_true", help="Write the expected counts for the default run rules.")
     return parser.parse_args()
 
 
