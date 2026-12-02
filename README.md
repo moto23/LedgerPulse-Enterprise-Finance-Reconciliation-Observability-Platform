@@ -6,7 +6,7 @@ The public showcase illustrates duplicate capture, excess refund and overdue set
 
 The public deployment uses **offline fixture AI**, **ephemeral local report storage** and a broker-disabled profile. Public demos have analyst access. Live Bedrock, S3 and Lambda verification and live model accuracy are pending. [Release settings](docs/security.md#public-deployment)
 
-The public site uses Vercel Hobby, Render Free and Neon Free. The landing page loads independently of the backend, which can sleep and wake when a visitor launches the demo. The public deployment has three retained demo slots. Expired demos require operator cleanup. [Open LedgerPulse](https://ledgerpulse-v2.vercel.app) · [Deployment, rollback and shutdown](docs/deployment.md)
+The public site uses Vercel Hobby, Render Free and Neon Free. The landing page loads independently of the backend, which can sleep and wake when a visitor launches the demo. The public deployment has three demo slots. A new admission can reclaim an expired workspace after its grace period. [Open LedgerPulse](https://ledgerpulse-v2.vercel.app) · [Deployment, rollback and shutdown](docs/deployment.md)
 
 ## Problem
 
@@ -86,6 +86,7 @@ React operations dashboard <-- REST API / CSV export
 
 ## Screenshots
 
+- Hosted [transaction graph](docs/design/post-deployment/hosted-case-graph-1440.png), [desktop Operations](docs/design/post-deployment/operations-1440.png) and [mobile Operations](docs/design/post-deployment/operations-390.png)
 - [Public showcase desktop](docs/design/phase-3c-4/landing-1440.png) and [mobile](docs/design/phase-3c-4/landing-390.png)
 - [Resolution Sandbox](docs/design/phase-3c-4/sandbox-1440.png), [independent approval](docs/design/phase-3c-4/approval-390.png) and [case activity](docs/design/phase-3c-4/activity-1440.png)
 
