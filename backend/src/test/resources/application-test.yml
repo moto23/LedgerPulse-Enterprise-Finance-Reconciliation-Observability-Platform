@@ -1,3 +1,7 @@
+billing:
+  reconciliation:
+    worker-enabled: false
+
 spring:
   datasource:
     url: jdbc:h2:mem:billing_reconciliation;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH

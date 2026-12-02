@@ -8,8 +8,10 @@ import com.portfolio.billingreconciliation.web.dto.ExceptionPageResponse;
 import com.portfolio.billingreconciliation.web.dto.ExceptionResponse;
 import com.portfolio.billingreconciliation.web.dto.ExceptionWorkflowEventResponse;
 import com.portfolio.billingreconciliation.web.dto.UpdateExceptionRequest;
+import com.portfolio.billingreconciliation.workspace.WorkspaceContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -58,8 +60,13 @@ public class DashboardController {
             @RequestParam(required = false) ReconciliationStatus status,
             @RequestParam(required = false) OperationalStatus operationalStatus,
             @RequestParam(required = false) String search) {
-        StreamingResponseBody stream = outputStream ->
+        dashboardService.requireRunIfSpecified(runId);
+        String schema = WorkspaceContext.schema();
+        StreamingResponseBody stream = outputStream -> {
+            try (var ignored = WorkspaceContext.open(schema)) {
                 dashboardService.streamExceptions(runId, status, operationalStatus, search, outputStream);
+            }
+        };
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"reconciliation-exceptions.csv\"")
                 .contentType(MediaType.parseMediaType("text/csv"))
@@ -70,8 +77,9 @@ public class DashboardController {
     @Operation(summary = "Update exception workflow state", description = "Assigns, annotates, resolves, or waives an operational exception while preserving audit history.")
     public ExceptionResponse updateException(
             @PathVariable Long resultId,
-            @RequestBody UpdateExceptionRequest request) {
-        return dashboardService.updateException(resultId, request);
+            @RequestBody UpdateExceptionRequest request,
+            HttpServletRequest caller) {
+        return dashboardService.updateException(resultId, request, caller.isUserInRole("MANAGER"));
     }
 
     @GetMapping("/exceptions/{resultId}/events")

@@ -41,7 +41,8 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-class DashboardApiContractTest {
+class DashboardApiContractTest extends ApiAuthFixture {
+    private BrowserSession manager;
     @Autowired
     private MockMvc mockMvc;
 
@@ -62,6 +63,16 @@ class DashboardApiContractTest {
 
     private ReconciliationRunEntity run;
     private ReconciliationResultEntity exceptionResult;
+
+    @BeforeEach
+    void authenticate() throws Exception {
+        manager = login(mockMvc, "ops-lead");
+    }
+
+    private org.springframework.test.web.servlet.ResultActions perform(
+            org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request) throws Exception {
+        return mockMvc.perform(manager.request(request));
+    }
 
     @BeforeEach
     void setUp() {
@@ -107,7 +118,7 @@ class DashboardApiContractTest {
 
     @Test
     void dashboardSummaryMatchesPublishedContract() throws Exception {
-        mockMvc.perform(get("/api/dashboard/summary"))
+        perform(get("/api/dashboard/summary"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.runId").value(run.getId()))
                 .andExpect(jsonPath("$.matchedCount").value(1))
@@ -118,7 +129,7 @@ class DashboardApiContractTest {
 
     @Test
     void exceptionsEndpointFiltersByStatusAndSearch() throws Exception {
-        mockMvc.perform(get("/api/dashboard/exceptions")
+        perform(get("/api/dashboard/exceptions")
                         .param("status", "AMOUNT_MISMATCH")
                         .param("search", "PAY-2"))
                 .andExpect(status().isOk())
@@ -131,8 +142,7 @@ class DashboardApiContractTest {
 
     @Test
     void exceptionWorkflowCanAssignInvestigateAndResolve() throws Exception {
-        mockMvc.perform(patch("/api/dashboard/exceptions/{resultId}", exceptionResult.getId())
-                        .header("X-Operator-Id", "ops-lead")
+        perform(patch("/api/dashboard/exceptions/{resultId}", exceptionResult.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -147,8 +157,7 @@ class DashboardApiContractTest {
                 .andExpect(jsonPath("$.operationsNote").value("Provider amount requires review."))
                 .andExpect(jsonPath("$.resolvedAt").doesNotExist());
 
-        mockMvc.perform(patch("/api/dashboard/exceptions/{resultId}", exceptionResult.getId())
-                        .header("X-Operator-Id", "ops-lead")
+        perform(patch("/api/dashboard/exceptions/{resultId}", exceptionResult.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -163,13 +172,13 @@ class DashboardApiContractTest {
                 .andExpect(jsonPath("$.resolutionReason").value("Corrected by provider adjustment."))
                 .andExpect(jsonPath("$.resolvedAt").exists());
 
-        mockMvc.perform(get("/api/dashboard/exceptions")
+        perform(get("/api/dashboard/exceptions")
                         .param("operationalStatus", "RESOLVED"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items", hasSize(1)))
                 .andExpect(jsonPath("$.items[0].operationalStatus").value("RESOLVED"));
 
-        mockMvc.perform(get("/api/dashboard/exceptions/{resultId}/events", exceptionResult.getId()))
+        perform(get("/api/dashboard/exceptions/{resultId}/events", exceptionResult.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[0].fromStatus").value("INVESTIGATING"))
@@ -181,7 +190,7 @@ class DashboardApiContractTest {
 
     @Test
     void resolvedExceptionRequiresResolutionReason() throws Exception {
-        mockMvc.perform(patch("/api/dashboard/exceptions/{resultId}", exceptionResult.getId())
+        perform(patch("/api/dashboard/exceptions/{resultId}", exceptionResult.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -195,7 +204,7 @@ class DashboardApiContractTest {
 
     @Test
     void importQualityEndpointSummarizesFailedRowsAndTopColumns() throws Exception {
-        mockMvc.perform(get("/api/imports/quality"))
+        perform(get("/api/imports/quality"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.recentJobCount").value(2))
                 .andExpect(jsonPath("$.completedJobCount").value(1))
@@ -208,7 +217,7 @@ class DashboardApiContractTest {
 
     @Test
     void exportEscapesSpreadsheetFormulaPayloads() throws Exception {
-        MvcResult asyncResult = mockMvc.perform(get("/api/dashboard/exceptions/export"))
+        MvcResult asyncResult = perform(get("/api/dashboard/exceptions/export"))
                 .andExpect(request().asyncStarted())
                 .andReturn();
 

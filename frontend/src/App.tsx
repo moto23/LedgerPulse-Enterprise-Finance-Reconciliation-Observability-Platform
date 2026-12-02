@@ -14,9 +14,14 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ChangeEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent, ReactNode } from 'react';
+import InvestigationStudio from './studio/InvestigationStudio';
+import LandingPage from './landing/LandingPage';
+import type { ShowcaseScenario } from './landing/showcaseScenarios';
+import { navigateStudio, useStudioLocation } from './studio/studioState';
 import {
+  ApiError,
   AuditLog,
   DashboardSummary,
   ExceptionWorkflowEvent,
@@ -38,7 +43,12 @@ import {
   getWorkflowEvents,
   runReconciliation,
   updateException,
-  uploadCsv
+  uploadCsv,
+  getCurrentUser,
+  signIn,
+  signOut,
+  startDemo,
+  UserSession
 } from './api';
 
 const STATUSES = [
@@ -90,6 +100,123 @@ const EMPTY_RUN_REQUEST: ReconciliationRunRequest = {
 };
 
 export default function App() {
+  const location = useStudioLocation();
+  const pathname = location.split('?')[0];
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [demoMessage, setDemoMessage] = useState('');
+  const sessionChange = useRef(false);
+  const sessionVersion = useRef(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const current = sessionVersion.current;
+    const isCurrent = () => !controller.signal.aborted && current === sessionVersion.current;
+    getCurrentUser(AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
+      .then(session => { if (isCurrent()) setUser(session); })
+      .catch((error: Error) => { if (isCurrent()) setMessage(error.message); })
+      .finally(() => { if (isCurrent()) setLoading(false); });
+    const expireSession = () => {
+      setUser(null);
+      setMessage('Session expired. Sign in again or start a new demo.');
+    };
+    window.addEventListener('ledgerpulse-session-expired', expireSession);
+    return () => {
+      controller.abort();
+      window.removeEventListener('ledgerpulse-session-expired', expireSession);
+    };
+  }, []);
+
+  async function changeSession(action: () => Promise<UserSession | null>, launchFromLanding?: ShowcaseScenario) {
+    if (sessionChange.current) return;
+    sessionChange.current = true;
+    sessionVersion.current += 1;
+    setBusy(true);
+    setMessage('');
+    setDemoMessage('');
+    try {
+      const session = await action();
+      setUser(session);
+      if (session && launchFromLanding) {
+        navigateStudio(session.demo || session.workspaceId === 'synthetic_training'
+          ? '/studio/scenarios?scenario=' + encodeURIComponent(launchFromLanding)
+          : '/studio/cases');
+        window.scrollTo(0, 0);
+      } else if (session && pathname === '/sign-in') {
+        navigateStudio('/studio/cases', true);
+      }
+    } catch (error) {
+      if (launchFromLanding) {
+        const status = error instanceof ApiError ? error.status : null;
+        setDemoMessage(status === 429 ? 'Demo capacity has been reached. Try again later.'
+          : status === 503 ? 'The isolated demo is currently unavailable.'
+          : 'Could not open the demo. Check your connection and try again.');
+      } else setMessage((error as Error).message);
+    } finally {
+      sessionChange.current = false;
+      setLoading(false);
+      setBusy(false);
+    }
+  }
+
+  function launchDemo(scenario: ShowcaseScenario) {
+    void changeSession(async () => {
+      const signal = AbortSignal.timeout(30_000);
+      // A previous launch may have completed even if its response never reached the page.
+      return await getCurrentUser(signal) ?? await startDemo(signal);
+    }, scenario);
+  }
+
+  function handleSignIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    void changeSession(() => signIn(String(form.get('username')), String(form.get('password'))));
+  }
+
+  if (pathname === '/') {
+    return <LandingPage session={user} busy={busy} error={demoMessage} onLaunch={launchDemo} />;
+  }
+
+  if (user) {
+    const Surface = pathname === '/studio/operations' ? Workspace : InvestigationStudio;
+    return <Surface key={user.workspaceId + ':' + user.username} user={user}
+      onSignOut={() => changeSession(async () => { await signOut(); return null; })}
+      sessionBusy={busy} sessionMessage={message} />;
+  }
+
+  return (
+    <main className="lp-studio lp-signin">
+      <div className="lp-signin-form">
+      <a href="/">Back to LedgerPulse</a>
+      <h1>LedgerPulse</h1>
+      <p>Financial investigation studio</p>
+      {loading ? <p>Checking session...</p> : (
+        <>
+          <form onSubmit={handleSignIn}>
+            <label>Username <input name="username" autoComplete="username" required /></label>
+            <label>Password <input name="password" type="password" autoComplete="current-password" required /></label>
+            <button className="lp-primary" disabled={busy}>Sign in</button>
+          </form>
+          <button onClick={() => changeSession(() => startDemo())} disabled={busy}>
+            Start isolated demo
+          </button>
+        </>
+      )}
+      {message && <p role="alert">{message}</p>}
+      </div>
+    </main>
+  );
+}
+
+function Workspace({ user, onSignOut, sessionBusy, sessionMessage }: {
+  user: UserSession;
+  onSignOut: () => void;
+  sessionBusy: boolean;
+  sessionMessage: string;
+}) {
+  const manager = user.role === 'MANAGER';
   const [summary, setSummary] = useState<DashboardSummary>(EMPTY_SUMMARY);
   const [exceptions, setExceptions] = useState<ExceptionPage>({
     items: [],
@@ -117,7 +244,7 @@ export default function App() {
       getExceptions({ status, operationalStatus, search, page, size: 50 }),
       getImportJobs(),
       getImportQuality(),
-      getAuditLogs(),
+      manager ? getAuditLogs() : Promise.resolve([]),
       getLatestRun()
     ]);
     setSummary(summaryData);
@@ -131,7 +258,7 @@ export default function App() {
         `Latest run #${latestRun.id}: ${latestRun.status.toLowerCase()}, ${latestRun.exceptionCount.toLocaleString()} exceptions, ${latestRun.progressPercent}% complete`
       );
     }
-  }, [operationalStatus, page, search, status]);
+  }, [manager, operationalStatus, page, search, status]);
 
   useEffect(() => {
     refresh().catch((error: Error) => setMessage(error.message));
@@ -230,6 +357,14 @@ export default function App() {
           <h1>Reconciliation Control Center</h1>
         </div>
         <div className="topbar-actions">
+          <a className="icon-button ghost" href="/studio/cases" onClick={event => {
+            if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault();
+              navigateStudio('/studio/cases');
+            }
+          }}>Investigation studio</a>
+          <span>{user.demo ? 'Demo' : user.username} / {user.role}</span>
+          <button className="icon-button ghost" onClick={onSignOut} disabled={sessionBusy}>Sign out</button>
           <button className="icon-button ghost" onClick={() => refresh()} disabled={busy} title="Refresh dashboard">
             <RefreshCw size={18} />
           </button>
@@ -240,7 +375,7 @@ export default function App() {
         </div>
       </header>
 
-      {message && <div className="message-strip">{message}</div>}
+      {(sessionMessage || message) && <div className="message-strip">{sessionMessage || message}</div>}
 
       <section className="panel run-control-panel">
         <div className="panel-heading">
@@ -541,7 +676,7 @@ export default function App() {
         </div>
       </section>
 
-      <section className="panel audit-panel">
+      {manager && <section className="panel audit-panel">
         <div className="panel-heading">
           <h2>Audit trail</h2>
           <span>{auditLogs.length} recent events</span>
@@ -555,11 +690,12 @@ export default function App() {
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
       {selected && (
         <DetailPanel
           row={selected}
+          manager={manager}
           onClose={() => setSelected(null)}
           onSaved={(row) => {
             setSelected(row);
@@ -599,16 +735,19 @@ function MetricCard({
 
 function DetailPanel({
   row,
+  manager,
   onClose,
   onSaved
 }: {
   row: ExceptionRow;
+  manager: boolean;
   onClose: () => void;
   onSaved: (row: ExceptionRow) => void;
 }) {
   const [operationalStatus, setOperationalStatus] = useState(row.operationalStatus);
   const [assignee, setAssignee] = useState(row.assignee ?? '');
   const [operationsNote, setOperationsNote] = useState(row.operationsNote ?? '');
+  const readOnly = !manager && (row.operationalStatus === 'RESOLVED' || row.operationalStatus === 'WAIVED');
   const [resolutionReason, setResolutionReason] = useState(row.resolutionReason ?? '');
   const [events, setEvents] = useState<ExceptionWorkflowEvent[]>([]);
   const [saving, setSaving] = useState(false);
@@ -709,7 +848,7 @@ function DetailPanel({
         <label>
           <span>Workflow status</span>
           <select value={operationalStatus} onChange={(event) => setOperationalStatus(event.target.value)}>
-            {OPERATIONAL_STATUSES.map((item) => (
+            {OPERATIONAL_STATUSES.filter((item) => manager || readOnly || item === 'OPEN' || item === 'INVESTIGATING').map((item) => (
               <option key={item} value={item}>
                 {labelStatus(item)}
               </option>
@@ -729,7 +868,7 @@ function DetailPanel({
           <textarea value={resolutionReason} onChange={(event) => setResolutionReason(event.target.value)} rows={3} />
         </label>
         {error && <p className="form-error">{error}</p>}
-        <button className="primary-button" onClick={handleSave} disabled={saving}>
+        <button className="primary-button" onClick={handleSave} disabled={saving || readOnly}>
           Save workflow
         </button>
       </div>

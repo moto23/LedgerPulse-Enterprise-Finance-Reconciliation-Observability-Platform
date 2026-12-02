@@ -1,0 +1,1 @@
+Synthetic LedgerPulse policy. Compare cumulative refunds with the eligible capture. Distinguish an excess refund from a legitimate partial refund. Link source refunds and check whether the simulator supports a full duplicate refund reversal.

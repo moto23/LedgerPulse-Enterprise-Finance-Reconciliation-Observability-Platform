@@ -1,0 +1,57 @@
+spring:
+  mvc:
+    log-request-details: false
+  datasource:
+    url: ${PUBLIC_DATABASE_JDBC_URL}
+    username: ${PUBLIC_DATABASE_USER}
+    password: ${PUBLIC_DATABASE_PASSWORD}
+    hikari:
+      maximum-pool-size: 4
+      minimum-idle: 0
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
+server:
+  forward-headers-strategy: none
+  tomcat:
+    threads:
+      max: 24
+      min-spare: 2
+  servlet:
+    session:
+      cookie:
+        secure: true
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+app:
+  cors:
+    allowed-origins: ${PUBLIC_HTTPS_ORIGIN}
+  security:
+    private-training: false
+  investigation-ai:
+    mode: offline
+    concurrent-requests: 1
+    mcp-enabled: false
+  artifacts:
+    mode: local
+  events:
+    enabled: false
+
+# Spring Boot debug mode can otherwise log serialized CSRF and case responses.
+logging:
+  level:
+    web: INFO
+    sql: INFO
+    org.springframework.web: INFO
+    org.springframework.jdbc: INFO
+    org.springframework.security: INFO
+    org.hibernate.orm.jdbc.bind: "OFF"

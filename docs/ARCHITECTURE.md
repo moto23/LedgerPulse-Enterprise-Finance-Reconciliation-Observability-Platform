@@ -1,0 +1,52 @@
+# Proposed architecture
+
+LedgerPulse opens on a financial incident inbox. Selecting a case opens the transaction relationships, chronological evidence, investigative hypotheses, and resolution decisions. The current dashboard remains available during the transition as an operations view. This document describes proposed interfaces and boundaries.
+
+## Application and data ownership
+
+Start with one Java 21 Spring Boot application, one PostgreSQL database and the current React/TypeScript/Vite client. Group code around ingestion and reconciliation, investigations, approvals and corrections, and infrastructure adapters. Retain the rule engine, import validation, existing migrations and APIs, exception filters, and audit vocabulary. Add Flyway migrations after V5 and preserve existing data.
+
+| Area | Proposed contract |
+| --- | --- |
+| Synthetic scenarios | Phase 2B appends a small seeded order, payment, refund and settlement fixture in an isolated demo schema. A UUID namespaces each execution and the existing worker reconciles its rows. Workspace idempotency keys deduplicate requests. [Scenario contract](investigation-api.md#scenario-execution) |
+| Financial facts and cases | Phase 2B creates workspace case UUIDs from real exceptions and deduplicates matching evidence fingerprints. Cases reuse the first result's workflow state and retain historical evidence snapshots if live ledgers are replaced. Results, case creation and run completion commit together. [Case contract](investigation-api.md#case-inbox) |
+| Timeline and graph | Phase 2C serves a bounded graph and paginated timeline under `/api/cases` from case snapshots and scoped audit events. Both use stable evidence IDs. Replay distinguishes stored observations, recorded audit activity and derived findings, and totals supported rows per currency. [Graph and timeline contracts](investigation-api.md#evidence-graph-and-replay) |
+| Runs and integration events | Reconciliation uses its database worker. Each new verified correction commits a workspace outbox event. The Kafka publisher locks committed rows through broker acknowledgement. The consumer validates the event against its originating workspace and atomically records the activity and receipt. Duplicate deliveries leave financial postings untouched. [Event contract, recovery and replay results](kafka-outbox.md) |
+| Audit and observability | Record source, actor, decision, previous and new versions, idempotency key, correlation ID and timestamps where relevant. Commit audit alongside the consequential state change. Restrict audit mutations at the data boundary. Extend Actuator/Micrometer with outbox backlog, retries, run terminal latency, replay throughput, approval conflicts and AI token usage. Keep payloads and credentials out of logs and metric labels. |
+
+Define the financial rules before widening support. Use minor units or explicit decimal scale and currency. Compare compatible currency amounts, group totals by currency, record cutoff timezone, and test date/provider/currency scoping against matched and orphan records. Use a captured as-of time and immutable evidence versions for repeatable simulation.
+
+## Identity, approvals and corrections
+
+Phase 2A uses Spring Security sessions, BCrypt for configured operator accounts, and CSRF protection for writes. The server chooses a schema from the principal. Existing operator data stays in `public` and each anonymous demo receives its own migrated schema and analyst identity. Direct IDs for import jobs, runs and exceptions use a shared sequence so an ID copied between workspaces cannot collide. The catalog, resource sequence and demo admission lock are global. Finance queries, audits, import mutexes and reconciliation mutexes operate within each schema. The scheduled worker visits registered workspaces and streamed exports carry the request's workspace into their asynchronous thread. [Authentication API and hosting](security.md)
+
+Phase 2D adds an opt-in private training schema for the two named roles. Simulations use repeatable reads, exact decimals and the original reconciliation rules. The version binds the algorithm, case evidence, source workflow timestamp, source rule configuration, workspace ledger revision and complete proposed effect. CSV promotion, scenario append and successful correction each advance the revision in the financial transaction.
+
+Requests retain the submitted proposal and independent review history. Execution holds the reconciliation execution lock, ledger promotion lock, case and source-result locks, in that order. A unique (kind, source row) constraint prevents a second full reversal. Effective ledger views offset each fully reversed row for reconciliation. Immutable source row IDs prevent adjustments from attaching to newly imported rows with reused business IDs.
+
+The service reads the effective views after posting and requires the engine to return the approved monetary state and `MATCHED`. Signed postings, case verification, request transition, exception history and audit commit together. A failed transaction leaves the approved request retryable. The correction outbox row commits in this transaction. Publication proceeds independently. [Resolution contracts](investigation-api.md#resolution-simulation-and-execution)
+
+## AI, evidence storage and MCP
+
+- Spring AI uses Bedrock Converse as the primary live adapter and a deterministic local fixture. Case-scoped tools supply authorized evidence. The application validates structured output against the versioned packet before returning it. [Provider and API contracts](ai-investigation-integration.md)
+- The storage adapter reads ranked synthetic policy passages from fixtures or private S3. Verified corrections can be exported as immutable workspace reports. An opt-in S3-triggered Lambda validates the source version and creates one checksum manifest per version. [Policy and report architecture](policy-rag-and-reports.md)
+- The optional case-scoped MCP endpoint runs in the existing Spring MVC process and uses the official Java SDK with stateless Streamable HTTP. Each tool call uses the authenticated session and URL-bound case. [MCP transport](ai-investigation-integration.md#mcp-transport)
+- Boot 3.5.15 aligns with Spring AI 1.1.8 and springdoc 2.10.1. [Dependency compatibility](ai-investigation-integration.md#provider-configuration)
+
+## Frontend direction for visual exploration
+
+Give the active investigation most of the screen. Pair a compact, keyboard-navigable inbox with a central relationship canvas and a contextual evidence inspector. Put chronological replay within reach of the canvas. Use ordered evidence, legible tabular numbers, restrained typography, and color with text labels for financial states. Keep the palette open for exploration. Avoid green fintech styling, repeated metric cards, decorative gradients and a persistent chatbot pane. Surface AI hypotheses beside their citations and make affected transactions easy to locate from a proposed resolution.
+
+Use React Flow for typed nodes, selection and pan/zoom, with a list view for keyboard and narrow screens. Use Motion for focused selection, panel transitions and replay cues with reduced-motion support. Reuse Lucide and CSS, and consider Radix Primitives or React Aria for accessible dialogs, menus and focus management. Keep native scrolling in the canvas, incident inbox and nested panels. Consider Lenis only during exploration if it solves a clear navigation problem without interfering with wheel input. Hallmark can guide a later design critique. Flowstep MCP is optional for later exploration after confirming access and quota. [React Flow custom nodes](https://reactflow.dev/learn/customization/custom-nodes) · [Motion and Lenis](https://motion.dev/docs/lenis) · [Hallmark](https://github.com/Nutlope/hallmark) · [Flowstep MCP](https://www.flowstep.ai/mcp)
+
+## Development and deployment
+
+| Option | Fit and limits |
+| --- | --- |
+| Native development | Java 21, Node 22 and native PostgreSQL for daily work. Use an opt-in single Kafka broker, filesystem artifacts and the fixture AI adapter. Use Docker in CI or on demand for production packaging and PostgreSQL/Kafka parity. Keep Kubernetes optional. |
+| Vercel | Candidate for the static Vite build on a personal, noncommercial portfolio demo. Inject the API base URL at build time or use a tested same-origin proxy for session cookies. Validate static hosting and authenticated CSV downloads before release. [Vercel Hobby](https://vercel.com/docs/plans/hobby) |
+| Render | Candidate for the backend Docker image. Free web services sleep after 15 minutes without inbound traffic and have an ephemeral filesystem. Benchmark memory and cold start and expect Kafka polling and scheduled work to stop during sleep. Resume backed work on wake and measure recovery on an explicitly warm local profile separately. [Render Free](https://render.com/docs/free) |
+| Neon | Candidate for PostgreSQL with SSL, a small application pool and an appropriate migration connection. The listed free tier has 1 GB storage and 100 CU-hours per project per month. Measure dataset, index and retained event growth before publishing larger demos. [Neon pricing](https://neon.com/pricing) |
+| Aiven Kafka | Candidate for a small synthetic event stream. Verify region, TLS, topic/partition and retention limits against the demo. Free throughput and retention are bounded, so keep evidence retention in PostgreSQL. [Aiven Kafka free tier](https://aiven.io/docs/products/kafka/free-tier/kafka-free-tier) |
+
+Target zero additional recurring spend on the default profile. Before any AWS provisioning, choose the region and Bedrock model, verify model access and account credits or Free Tier eligibility, and calculate expected and capped monthly usage. Include Bedrock input/output tokens, S3 storage, requests, version retention and egress, Lambda requests and GB-seconds, CloudWatch Logs and related transfer. Cap live request rates and tokens, keep the live profile opt-in, and set a budget alert with explicit usage controls. AWS Budgets data is delayed. Use synthetic data, scoped IAM, retention rules and a teardown procedure for authorized live smoke tests. [Bedrock pricing](https://aws.amazon.com/bedrock/pricing/) · [S3 pricing](https://aws.amazon.com/s3/pricing/) · [Lambda pricing](https://aws.amazon.com/lambda/pricing/) · [AWS Free Tier](https://aws.amazon.com/free/) · [AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html)

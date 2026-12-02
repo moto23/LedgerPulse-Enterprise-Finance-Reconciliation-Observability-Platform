@@ -1,0 +1,63 @@
+name: Linux release verification
+
+on:
+  push:
+    branches: ["feature/ledgerpulse-v2"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the production images
+        run: |
+          docker build --pull -t ledgerpulse-backend:verify backend
+          docker build --pull -t ledgerpulse-frontend:verify frontend
+      - name: Exercise the public profile at the Sandbox compute limit
+        env:
+          SPRING_PROFILES_ACTIVE: public
+          PUBLIC_HTTPS_ORIGIN: http://127.0.0.1:5196
+          PUBLIC_DATABASE_JDBC_URL: jdbc:postgresql://db:5432/ledgerpulse
+          PUBLIC_DATABASE_USER: ledgerpulse
+          APP_SECURITY_DEMO_CAPACITY: "3"
+          JAVA_TOOL_OPTIONS: -Xms64m -Xmx192m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=32m -XX:MaxDirectMemorySize=32m -XX:ActiveProcessorCount=2
+        run: |
+          set -euo pipefail
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export PUBLIC_DATABASE_PASSWORD="$POSTGRES_PASSWORD"
+          docker network create ledgerpulse-verify
+          trap 'docker rm -f gateway backend db >/dev/null 2>&1 || true; docker network rm ledgerpulse-verify >/dev/null 2>&1 || true' EXIT
+          docker run -d --name db --network ledgerpulse-verify -e POSTGRES_USER=ledgerpulse -e POSTGRES_DB=ledgerpulse -e POSTGRES_PASSWORD postgres:16-alpine
+          timeout 45 bash -c 'until docker exec db pg_isready -h 127.0.0.1 -U ledgerpulse -d ledgerpulse; do sleep 1; done'
+          docker run -d --name backend --network ledgerpulse-verify --memory=512m --memory-swap=512m --cpus=0.2 \
+            -e SPRING_PROFILES_ACTIVE -e PUBLIC_HTTPS_ORIGIN -e PUBLIC_DATABASE_JDBC_URL -e PUBLIC_DATABASE_USER \
+            -e PUBLIC_DATABASE_PASSWORD -e APP_SECURITY_DEMO_CAPACITY -e JAVA_TOOL_OPTIONS ledgerpulse-backend:verify
+          docker run -d --name gateway --network ledgerpulse-verify --memory=256m --memory-swap=256m --cpus=0.1 \
+            -p 127.0.0.1:5196:8080 ledgerpulse-frontend:verify
+          test -z "$(docker port backend)"
+          python3 scripts/smoke_release.py http://127.0.0.1:5196
+          docker exec backend cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.peak /sys/fs/cgroup/cpu.max
+          docker stats --no-stream backend gateway
+      - name: Scan the built images
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o trivy.tar.gz
+          echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz' | sha256sum --check
+          tar -xzf trivy.tar.gz trivy
+          status=0
+          for image in ledgerpulse-backend:verify ledgerpulse-frontend:verify; do
+            docker image inspect "$image" --format '{{.Id}} user={{.Config.User}}'
+            ./trivy image --image-src docker --scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --exit-code 0 "$image"
+            ./trivy image --image-src docker --scanners vuln --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image" || status=1
+          done
+          exit "$status"

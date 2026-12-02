@@ -5,8 +5,12 @@
 .env
 .env.local
 .env.*.local
+.env.*
+!.env.example
+.aws/
 
 backend/target/
+backend/.jqwik-database
 frontend/node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo
@@ -17,3 +21,4 @@ sample-data/*.csv
 sample-data/generated/
 
 *.log
+.ledgerpulse-artifacts/

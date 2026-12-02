@@ -1,0 +1,57 @@
+/* Hallmark v2 | scope: case panel | theme: Graphite workbench | signature: immutable financial comparison */
+/* Critique: Keep the comparison on paper, put verification in the workflow, and reserve copper for meaningful actions. */
+.lp-case-tools, .lp-resolution-controls, .lp-resolution-evidence { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lp-resolution {
+  min-width: 0; margin-block: 12px 22px; padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--lp-rule); border-radius: 6px; background: var(--lp-inbox); overflow-wrap: anywhere;
+}
+.lp-resolution > header { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 8px; }
+.lp-resolution > header h2 { min-width: 0; overflow-wrap: break-word; font: 400 1.65rem/1.15 var(--lp-font-display); }
+.lp-resolution > header p { color: var(--lp-muted); margin-top: 4px; }
+.lp-resolution > :is(p, section, div, form):not(:first-child) { margin-top: 12px; }
+.lp-studio .lp-resolution :focus-visible { outline: 2px solid var(--lp-focus); outline-offset: 2px; }
+.lp-resolution .lp-resolution-state { padding: 8px 12px; border-left: 2px solid var(--lp-copper); background: var(--lp-selected); }
+.lp-resolution-actions p { margin-block: 4px 8px; }
+.lp-resolution-sheet { background: var(--lp-paper); color: var(--lp-paper-ink); color-scheme: light; border-radius: 4px; padding: clamp(10px, 2vw, 18px); }
+.lp-studio .lp-resolution-sheet h3 { font: 400 1.4rem/1.15 var(--lp-font-display); }
+.lp-resolution-sheet h4 { margin: 0; font-size: .95rem; }
+.lp-resolution-sheet :is(p, section, details) { margin-top: 8px; }
+.lp-resolution-sheet > p { color: var(--lp-paper-muted); }
+.lp-studio .lp-resolution-sheet :focus-visible { outline-color: var(--lp-focus-paper); }
+.lp-studio .lp-resolution-sheet button { background: var(--lp-paper-raised); border-color: var(--lp-paper-control); color: var(--lp-copper-paper); }
+.lp-resolution-balances { width: 100%; min-width: 0; table-layout: fixed; border-collapse: collapse; margin-block: 12px; }
+.lp-resolution-balances caption { text-align: left; font-weight: 650; padding-bottom: 4px; }
+.lp-resolution-balances :is(th, td) { padding: 7px 5px; border-bottom: 1px solid var(--lp-paper-rule); overflow-wrap: anywhere; color: inherit; font-size: .88rem; }
+.lp-resolution-balances th { background: transparent; text-transform: none; letter-spacing: 0; }
+.lp-resolution-balances tbody tr { cursor: auto; }
+.lp-resolution-balances tbody tr:hover { background: transparent; }
+.lp-resolution-balances tr > :nth-child(3) { background: var(--lp-paper-raised); }
+.lp-resolution-balances :is(td, thead th):not(:first-child) { text-align: right; }
+.lp-resolution-balances tbody tr:not(:last-child) td, .lp-resolution-number, .lp-resolution-posting strong, .lp-resolution code {
+  font-family: var(--lp-font-value); font-variant-numeric: tabular-nums;
+}
+.lp-resolution-balances tbody tr:last-child td:last-child { font-weight: 650; }
+.lp-resolution-sheet ul, .lp-resolution-history :is(ul, ol) { list-style: none; padding: 0; margin: 6px 0 0; }
+.lp-resolution-posting { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding-block: 4px; }
+.lp-resolution-sheet summary { cursor: pointer; }
+.lp-resolution-sheet .lp-discrepancy { padding: 10px; background: var(--lp-paper-raised); border-left: 2px solid var(--lp-copper-paper); }
+.lp-discrepancy dl { grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); gap: 8px 12px; margin: 8px 0 0; }
+.lp-discrepancy dt { text-transform: none; color: var(--lp-paper-muted); }
+.lp-discrepancy dd { margin: 2px 0 0; font: .89rem var(--lp-font-value); color: var(--lp-paper-ink); }
+.lp-discrepancy dd span { display: block; margin-top: 2px; color: var(--lp-copper-paper); }
+.lp-resolution-version { overflow-wrap: anywhere; }
+.lp-resolution-history li { border-top: 1px solid var(--lp-rule); padding: 7px 0; }
+.lp-resolution-history button[aria-pressed=true] { border-color: var(--lp-copper); color: var(--lp-copper); }
+.lp-resolution-history p { color: var(--lp-muted); margin-top: 3px; }
+.lp-resolution-confirm { border-top: 1px solid var(--lp-rule); padding-top: 10px; }
+.lp-resolution-confirm label { display: grid; gap: 4px; margin-block: 8px; }
+.lp-resolution-confirm textarea { width: 100%; min-height: 65px; resize: vertical; padding: 6px 8px; color: var(--lp-ink); background: var(--lp-canvas); border: 1px solid var(--lp-control); }
+.lp-resolution-confirm .lp-resolution-controls { margin-top: 8px; }
+@media (max-width: 520px) {
+  .lp-case-tools { gap: 5px; }
+  .lp-studio .lp-case-tools button { padding-inline: 7px; }
+  .lp-resolution-balances :is(th, td) { padding-inline: 3px; font-size: .8rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-resolution { scroll-behavior: auto; }
+}

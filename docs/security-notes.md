@@ -16,12 +16,4 @@ This protects operators who open exception reports in spreadsheet tools.
 
 ## Public Demo Scope
 
-This project has no authentication because it is a local portfolio demo. A production version would add:
-
-- authentication and authorization for admin APIs;
-- role checks for import and reconciliation actions;
-- rate limits for uploads and exports;
-- object storage scanning for uploaded files;
-- tenant scoping if used in a multi-tenant environment.
-
-The current scope focuses on reconciliation correctness, operational traceability, and local reproducibility.
+LedgerPulse enforces session authentication, analyst and manager permissions, and isolated demo workspaces. The user journeys, role matrix and hosting requirements are documented with the authentication API. [Authentication and workspace API](security.md)

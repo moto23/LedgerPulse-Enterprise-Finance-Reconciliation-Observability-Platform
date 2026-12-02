@@ -123,20 +123,62 @@ export type AuditLog = {
   createdAt: string;
 };
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
-const OPERATOR_ID = 'demo-ops-console';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8080' : '');
+export type UserSession = {
+  username: string;
+  role: 'ANALYST' | 'MANAGER';
+  workspaceId: string;
+  demo: boolean;
+  expiresAt: string | null;
+};
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, options);
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly body?: unknown) {
+    super(message);
+  }
+}
+
+export async function request<T>(path: string, options?: RequestInit, decode?: (text: string) => T): Promise<T> {
+  const headers = new Headers(options?.headers);
+  if (options?.method && options.method !== 'GET') {
+    const csrf = await request<{ headerName: string; token: string }>('/api/auth/csrf', { signal: options.signal });
+    headers.set(csrf.headerName, csrf.token);
+  }
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers, credentials: 'include' });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const message = body?.message ?? `Request failed with ${response.status}`;
-    throw new Error(message);
+    const message = typeof body?.message === 'string' ? body.message : `Request failed with ${response.status}`;
+    if (response.status === 401 && !path.startsWith('/api/auth/')) {
+      window.dispatchEvent(new Event('ledgerpulse-session-expired'));
+    }
+    throw new ApiError(message, response.status, body);
   }
   if (response.status === 204) {
     return null as T;
   }
-  return response.json() as Promise<T>;
+  return decode ? decode(await response.text()) : response.json() as Promise<T>;
+}
+
+export async function getCurrentUser(signal?: AbortSignal): Promise<UserSession | null> {
+  try {
+    return await request('/api/auth/me', { signal });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return null;
+    throw error;
+  }
+}
+
+export async function signIn(username: string, password: string): Promise<UserSession> {
+  await request('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username, password }) });
+  return request('/api/auth/me');
+}
+
+export function startDemo(signal?: AbortSignal): Promise<UserSession> {
+  return request('/api/auth/demo', { method: 'POST', signal });
+}
+
+export function signOut(): Promise<void> {
+  return request('/api/auth/logout', { method: 'POST' });
 }
 
 export function getSummary(): Promise<DashboardSummary> {
@@ -192,8 +234,7 @@ export function runReconciliation(payload?: ReconciliationRunRequest): Promise<R
   return request('/api/reconciliation-runs', {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
-      'X-Operator-Id': OPERATOR_ID
+      'Content-Type': 'application/json'
     },
     body: payload ? JSON.stringify(payload) : undefined
   });
@@ -201,10 +242,7 @@ export function runReconciliation(payload?: ReconciliationRunRequest): Promise<R
 
 export function cancelRun(id: number): Promise<ReconciliationRun> {
   return request(`/api/reconciliation-runs/${id}/cancel`, {
-    method: 'POST',
-    headers: {
-      'X-Operator-Id': OPERATOR_ID
-    }
+    method: 'POST'
   });
 }
 
@@ -224,8 +262,7 @@ export function updateException(
   return request(`/api/dashboard/exceptions/${id}`, {
     method: 'PATCH',
     headers: {
-      'Content-Type': 'application/json',
-      'X-Operator-Id': OPERATOR_ID
+      'Content-Type': 'application/json'
     },
     body: JSON.stringify(payload)
   });

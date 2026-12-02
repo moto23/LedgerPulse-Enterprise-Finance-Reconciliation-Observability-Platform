@@ -1,0 +1,623 @@
+{
+  "phase": "4A.1",
+  "date": "2026-12-02",
+  "environment": {
+    "os": "Windows build 26300",
+    "cpu": "Intel Core i5-1135G7",
+    "logicalProcessors": 8,
+    "visibleMemoryMiB": 7987.3,
+    "java": "21.0.2",
+    "javaOptions": [
+      "-Xms128m",
+      "-Xmx1200m",
+      "-XX:ActiveProcessorCount=4"
+    ],
+    "python": "3.10.9",
+    "database": "PostgreSQL 16.16, loopback, fresh database per version",
+    "sharedBuffersMiB": 64,
+    "workMemMiB": 8,
+    "maxConnections": 100,
+    "fsync": true,
+    "fullPageWrites": true,
+    "synchronousCommit": true,
+    "kafkaEnabled": false,
+    "aiMode": "disabled",
+    "sqlLogging": "DEBUG on both versions"
+  },
+  "method": {
+    "seed": 20260607,
+    "reconciliationDeadlineSeconds": 240,
+    "clientPollMs": 250,
+    "workerPollMs": 1000,
+    "scope": "unscoped, UTC, zero settlement grace and zero refund tolerance",
+    "comparison": "One completed measurement per tier and version with identical fixture bytes and server settings. OS cache and background load uncontrolled.",
+    "resultChecksum": "PostgreSQL MD5 of newline-separated JSON arrays of order_id, payment_id, status, mismatch_amount, currency, actual_settlement_at and reason sorted by order_id NULLS FIRST, payment_id NULLS FIRST, status.",
+    "jvmWorkingSet": "Maximum across import and reconciliation. Excludes PostgreSQL, Python and OS memory.",
+    "deferred": "250K stress tier deferred under local memory pressure."
+  },
+  "fixturesByOrderCount": {
+    "10000": {
+      "expectedStatusBreakdown": {
+        "UNMATCHED_ORDER": 620,
+        "DUPLICATE_PAYMENT": 120,
+        "AMOUNT_MISMATCH": 200,
+        "REFUND_MISMATCH": 50,
+        "SETTLEMENT_DELAYED": 180,
+        "MATCHED": 8830,
+        "ORPHAN_PAYMENT": 100
+      },
+      "files": {
+        "orders.csv": {
+          "bytes": 738010,
+          "sha256": "f277065b2fa330681bfceb160678d1d3f8a8b64abe6222b3d6e22aa987efefb6"
+        },
+        "payments.csv": {
+          "bytes": 897165,
+          "sha256": "0d709210ecb8dbf64930eeae6ba0849cd5882e7eaae7d6820fe2630625cd1b08"
+        },
+        "provider_settlements.csv": {
+          "bytes": 867193,
+          "sha256": "98de76ea1ce7a75fea05734d0e04f8f5a2bead9d82b04d11632116d65faadacd"
+        },
+        "refunds.csv": {
+          "bytes": 19347,
+          "sha256": "97c126e5a8536d6afb44fc425be61ea1fbe503f87d544e05e509d0f453ec7089"
+        }
+      }
+    },
+    "50000": {
+      "expectedStatusBreakdown": {
+        "UNMATCHED_ORDER": 3100,
+        "DUPLICATE_PAYMENT": 600,
+        "AMOUNT_MISMATCH": 1000,
+        "REFUND_MISMATCH": 250,
+        "SETTLEMENT_DELAYED": 899,
+        "MATCHED": 44151,
+        "ORPHAN_PAYMENT": 500
+      },
+      "files": {
+        "orders.csv": {
+          "bytes": 3689619,
+          "sha256": "b6e5c8f838249c96336ff5144da2eb75837939f646b9f28920848b7573be3a7b"
+        },
+        "payments.csv": {
+          "bytes": 4483242,
+          "sha256": "8d6e0fe6d66f598cd8aa2f917fe950b0049821158cd5c7eb4a7a3b9036b6f9ca"
+        },
+        "provider_settlements.csv": {
+          "bytes": 4333449,
+          "sha256": "04cb1fb08bfda3632b4ae6f1856d8c93c6262e9e480f43d2770df2cf56d97b3c"
+        },
+        "refunds.csv": {
+          "bytes": 88769,
+          "sha256": "e99bcc122b1180f277c56330864f4bd39da9e4cf90e9f6810a852ca1d23553a3"
+        }
+      }
+    },
+    "100000": {
+      "expectedStatusBreakdown": {
+        "UNMATCHED_ORDER": 6200,
+        "DUPLICATE_PAYMENT": 1200,
+        "AMOUNT_MISMATCH": 2000,
+        "REFUND_MISMATCH": 500,
+        "SETTLEMENT_DELAYED": 1799,
+        "MATCHED": 88301,
+        "ORPHAN_PAYMENT": 1000
+      },
+      "files": {
+        "orders.csv": {
+          "bytes": 7379343,
+          "sha256": "bce1cea951ae6536e7b3e9d0d8600ecc170c709ab439301e105c84e858f8400d"
+        },
+        "payments.csv": {
+          "bytes": 8967210,
+          "sha256": "31d36f08afaf90c48106f06c450e76d1cccb0a155aa0b614b80999c2ccab0d6e"
+        },
+        "provider_settlements.csv": {
+          "bytes": 8667510,
+          "sha256": "1824c70901f5ae2cf50a6ea3ca230178d79a578b0f6209f04b172514107ba93d"
+        },
+        "refunds.csv": {
+          "bytes": 177514,
+          "sha256": "faadb63e102fde57afbb268b1cd5d95e67110bf37e994c1719413073464387cf"
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "baseUrl": "http://127.0.0.1:5189",
+      "dataDir": "data-10000",
+      "health": "UP",
+      "healthMs": 66.09,
+      "importTotals": {
+        "clientMs": 25286.14,
+        "rows": 29350,
+        "rowsPerSecond": 1160.71,
+        "serverMs": 24972
+      },
+      "imports": [
+        {
+          "clientMs": 10567.05,
+          "errorCount": 0,
+          "rowsProcessed": 10000,
+          "serverMs": 10374,
+          "status": "COMPLETED",
+          "type": "orders"
+        },
+        {
+          "clientMs": 7536.68,
+          "errorCount": 0,
+          "rowsProcessed": 9600,
+          "serverMs": 7483,
+          "status": "COMPLETED",
+          "type": "payments"
+        },
+        {
+          "clientMs": 301.38,
+          "errorCount": 0,
+          "rowsProcessed": 250,
+          "serverMs": 276,
+          "status": "COMPLETED",
+          "type": "refunds"
+        },
+        {
+          "clientMs": 6881.03,
+          "errorCount": 0,
+          "rowsProcessed": 9500,
+          "serverMs": 6839,
+          "status": "COMPLETED",
+          "type": "provider-settlements"
+        }
+      ],
+      "reconciliation": {
+        "acceptanceMs": 188.96,
+        "clientMs": 16343.0,
+        "errorMessage": null,
+        "exceptionCount": 1270,
+        "expectedBreakdownVerified": true,
+        "matchedCount": 8830,
+        "outcome": "COMPLETED",
+        "resultCount": 10100,
+        "resultsPerSecond": 686.56,
+        "runId": 5,
+        "serverMs": 14711,
+        "status": "COMPLETED",
+        "statusBreakdown": {
+          "AMOUNT_MISMATCH": 200,
+          "DUPLICATE_PAYMENT": 120,
+          "MATCHED": 8830,
+          "ORPHAN_PAYMENT": 100,
+          "REFUND_MISMATCH": 50,
+          "SETTLEMENT_DELAYED": 180,
+          "UNMATCHED_ORDER": 620
+        },
+        "totalOrders": 10000,
+        "totalPayments": 9600,
+        "persistedRowChecksumMd5": "31d6ca08f53069577c53e557c537394e"
+      },
+      "variant": "original",
+      "jvmWorkingSet": {
+        "maxBytes": 596029440,
+        "peakMiB": 568.4,
+        "sampleIntervalMs": 500
+      }
+    },
+    {
+      "baseUrl": "http://127.0.0.1:5189",
+      "dataDir": "data-10000",
+      "health": "UP",
+      "healthMs": 32.04,
+      "importTotals": {
+        "clientMs": 23384.27,
+        "rows": 29350,
+        "rowsPerSecond": 1255.12,
+        "serverMs": 23043
+      },
+      "imports": [
+        {
+          "clientMs": 10420.15,
+          "errorCount": 0,
+          "rowsProcessed": 10000,
+          "serverMs": 10252,
+          "status": "COMPLETED",
+          "type": "orders"
+        },
+        {
+          "clientMs": 6408.06,
+          "errorCount": 0,
+          "rowsProcessed": 9600,
+          "serverMs": 6345,
+          "status": "COMPLETED",
+          "type": "payments"
+        },
+        {
+          "clientMs": 314.89,
+          "errorCount": 0,
+          "rowsProcessed": 250,
+          "serverMs": 271,
+          "status": "COMPLETED",
+          "type": "refunds"
+        },
+        {
+          "clientMs": 6241.17,
+          "errorCount": 0,
+          "rowsProcessed": 9500,
+          "serverMs": 6175,
+          "status": "COMPLETED",
+          "type": "provider-settlements"
+        }
+      ],
+      "reconciliation": {
+        "acceptanceMs": 203.07,
+        "clientMs": 11266.0,
+        "errorMessage": null,
+        "exceptionCount": 1270,
+        "expectedBreakdownVerified": true,
+        "matchedCount": 8830,
+        "outcome": "COMPLETED",
+        "resultCount": 10100,
+        "resultsPerSecond": 1094.73,
+        "runId": 5,
+        "serverMs": 9226,
+        "status": "COMPLETED",
+        "statusBreakdown": {
+          "AMOUNT_MISMATCH": 200,
+          "DUPLICATE_PAYMENT": 120,
+          "MATCHED": 8830,
+          "ORPHAN_PAYMENT": 100,
+          "REFUND_MISMATCH": 50,
+          "SETTLEMENT_DELAYED": 180,
+          "UNMATCHED_ORDER": 620
+        },
+        "totalOrders": 10000,
+        "totalPayments": 9600,
+        "persistedRowChecksumMd5": "31d6ca08f53069577c53e557c537394e"
+      },
+      "variant": "indexed-lookup",
+      "jvmWorkingSet": {
+        "maxBytes": 475779072,
+        "peakMiB": 453.7,
+        "sampleIntervalMs": 500
+      }
+    },
+    {
+      "baseUrl": "http://127.0.0.1:5189",
+      "dataDir": "data-50000",
+      "health": "UP",
+      "healthMs": 20.73,
+      "importTotals": {
+        "clientMs": 84229.09,
+        "rows": 146649,
+        "rowsPerSecond": 1741.07,
+        "serverMs": 83860
+      },
+      "imports": [
+        {
+          "clientMs": 35112.53,
+          "errorCount": 0,
+          "rowsProcessed": 50000,
+          "serverMs": 35014,
+          "status": "COMPLETED",
+          "type": "orders"
+        },
+        {
+          "clientMs": 33426.22,
+          "errorCount": 0,
+          "rowsProcessed": 48000,
+          "serverMs": 33313,
+          "status": "COMPLETED",
+          "type": "payments"
+        },
+        {
+          "clientMs": 699.27,
+          "errorCount": 0,
+          "rowsProcessed": 1149,
+          "serverMs": 651,
+          "status": "COMPLETED",
+          "type": "refunds"
+        },
+        {
+          "clientMs": 14991.07,
+          "errorCount": 0,
+          "rowsProcessed": 47500,
+          "serverMs": 14882,
+          "status": "COMPLETED",
+          "type": "provider-settlements"
+        }
+      ],
+      "reconciliation": {
+        "acceptanceMs": 41.9,
+        "clientMs": 227515.0,
+        "errorMessage": null,
+        "exceptionCount": 6349,
+        "expectedBreakdownVerified": true,
+        "matchedCount": 44151,
+        "outcome": "COMPLETED",
+        "resultCount": 50500,
+        "resultsPerSecond": 227.67,
+        "runId": 10110,
+        "serverMs": 221815,
+        "status": "COMPLETED",
+        "statusBreakdown": {
+          "AMOUNT_MISMATCH": 1000,
+          "DUPLICATE_PAYMENT": 600,
+          "MATCHED": 44151,
+          "ORPHAN_PAYMENT": 500,
+          "REFUND_MISMATCH": 250,
+          "SETTLEMENT_DELAYED": 899,
+          "UNMATCHED_ORDER": 3100
+        },
+        "totalOrders": 50000,
+        "totalPayments": 48000,
+        "persistedRowChecksumMd5": "bae9e6891f8aa77603d1d93971e69774"
+      },
+      "variant": "original",
+      "jvmWorkingSet": {
+        "maxBytes": 619851776,
+        "peakMiB": 591.1,
+        "sampleIntervalMs": 500
+      }
+    },
+    {
+      "baseUrl": "http://127.0.0.1:5189",
+      "dataDir": "data-50000",
+      "health": "UP",
+      "healthMs": 11.17,
+      "importTotals": {
+        "clientMs": 87494.35,
+        "rows": 146649,
+        "rowsPerSecond": 1676.1,
+        "serverMs": 87103
+      },
+      "imports": [
+        {
+          "clientMs": 28860.88,
+          "errorCount": 0,
+          "rowsProcessed": 50000,
+          "serverMs": 28749,
+          "status": "COMPLETED",
+          "type": "orders"
+        },
+        {
+          "clientMs": 29138.58,
+          "errorCount": 0,
+          "rowsProcessed": 48000,
+          "serverMs": 29022,
+          "status": "COMPLETED",
+          "type": "payments"
+        },
+        {
+          "clientMs": 859.75,
+          "errorCount": 0,
+          "rowsProcessed": 1149,
+          "serverMs": 797,
+          "status": "COMPLETED",
+          "type": "refunds"
+        },
+        {
+          "clientMs": 28635.14,
+          "errorCount": 0,
+          "rowsProcessed": 47500,
+          "serverMs": 28535,
+          "status": "COMPLETED",
+          "type": "provider-settlements"
+        }
+      ],
+      "reconciliation": {
+        "acceptanceMs": 84.13,
+        "clientMs": 41703.0,
+        "errorMessage": null,
+        "exceptionCount": 6349,
+        "expectedBreakdownVerified": true,
+        "matchedCount": 44151,
+        "outcome": "COMPLETED",
+        "resultCount": 50500,
+        "resultsPerSecond": 1352.11,
+        "runId": 10110,
+        "serverMs": 37349,
+        "status": "COMPLETED",
+        "statusBreakdown": {
+          "AMOUNT_MISMATCH": 1000,
+          "DUPLICATE_PAYMENT": 600,
+          "MATCHED": 44151,
+          "ORPHAN_PAYMENT": 500,
+          "REFUND_MISMATCH": 250,
+          "SETTLEMENT_DELAYED": 899,
+          "UNMATCHED_ORDER": 3100
+        },
+        "totalOrders": 50000,
+        "totalPayments": 48000,
+        "persistedRowChecksumMd5": "bae9e6891f8aa77603d1d93971e69774"
+      },
+      "variant": "indexed-lookup",
+      "jvmWorkingSet": {
+        "maxBytes": 690876416,
+        "peakMiB": 658.9,
+        "sampleIntervalMs": 500
+      }
+    },
+    {
+      "baseUrl": "http://127.0.0.1:5189",
+      "dataDir": "data-100000",
+      "health": "UP",
+      "healthMs": 31.78,
+      "importTotals": {
+        "clientMs": 139360.82,
+        "rows": 293299,
+        "rowsPerSecond": 2104.6,
+        "serverMs": 138766
+      },
+      "imports": [
+        {
+          "clientMs": 38995.1,
+          "errorCount": 0,
+          "rowsProcessed": 100000,
+          "serverMs": 38829,
+          "status": "COMPLETED",
+          "type": "orders"
+        },
+        {
+          "clientMs": 43497.34,
+          "errorCount": 0,
+          "rowsProcessed": 96000,
+          "serverMs": 43310,
+          "status": "COMPLETED",
+          "type": "payments"
+        },
+        {
+          "clientMs": 1362.54,
+          "errorCount": 0,
+          "rowsProcessed": 2299,
+          "serverMs": 1292,
+          "status": "COMPLETED",
+          "type": "refunds"
+        },
+        {
+          "clientMs": 55505.84,
+          "errorCount": 0,
+          "rowsProcessed": 95000,
+          "serverMs": 55335,
+          "status": "COMPLETED",
+          "type": "provider-settlements"
+        }
+      ],
+      "reconciliation": {
+        "acceptanceMs": 277.88,
+        "clientMs": 96828.0,
+        "errorMessage": null,
+        "exceptionCount": 12699,
+        "expectedBreakdownVerified": true,
+        "matchedCount": 88301,
+        "outcome": "COMPLETED",
+        "resultCount": 101000,
+        "resultsPerSecond": 1146.91,
+        "runId": 60615,
+        "serverMs": 88063,
+        "status": "COMPLETED",
+        "statusBreakdown": {
+          "AMOUNT_MISMATCH": 2000,
+          "DUPLICATE_PAYMENT": 1200,
+          "MATCHED": 88301,
+          "ORPHAN_PAYMENT": 1000,
+          "REFUND_MISMATCH": 500,
+          "SETTLEMENT_DELAYED": 1799,
+          "UNMATCHED_ORDER": 6200
+        },
+        "totalOrders": 100000,
+        "totalPayments": 96000,
+        "persistedRowChecksumMd5": "3868798de8380553bf29eaeb133b9212"
+      },
+      "variant": "indexed-lookup",
+      "jvmWorkingSet": {
+        "maxBytes": 1077178368,
+        "peakMiB": 1027.3,
+        "sampleIntervalMs": 500
+      }
+    }
+  ],
+  "profile": {
+    "original50kAt35Percent": "ReconciliationEngine.latestSettlement scanning settlement entries",
+    "indexed100kAt70Percent": "Hibernate EntityIdentityInsertAction from ReconciliationService.executeRun",
+    "warmExplainAnalyzeBuffers": [
+      "Plan for select * from orders",
+      "Seq Scan on orders  (cost=0.00..3000.00 rows=100000 width=71) (actual time=0.021..10.818 rows=100000 loops=1)",
+      "  Buffers: shared hit=2000",
+      "Planning:",
+      "  Buffers: shared hit=52 read=4",
+      "Planning Time: 4.308 ms",
+      "Execution Time: 14.730 ms",
+      "Plan for select status,count(*) from reconciliation_results where run_id=(select max(id) from reconciliation_runs where status='COMPLETED') group by status",
+      "Finalize GroupAggregate  (cost=6251.47..6253.24 rows=7 width=17) (actual time=64.505..70.928 rows=7 loops=1)",
+      "  Group Key: reconciliation_results.status",
+      "  Buffers: shared hit=2724 read=1524",
+      "  InitPlan 1 (returns $1)",
+      "    ->  Aggregate  (cost=10.50..10.51 rows=1 width=8) (actual time=0.025..0.025 rows=1 loops=1)",
+      "          Buffers: shared hit=1",
+      "          ->  Seq Scan on reconciliation_runs  (cost=0.00..10.50 rows=1 width=8) (actual time=0.019..0.020 rows=3 loops=1)",
+      "                Filter: ((status)::text = 'COMPLETED'::text)",
+      "                Buffers: shared hit=1",
+      "  ->  Gather Merge  (cost=6240.96..6242.59 rows=14 width=17) (actual time=64.499..70.916 rows=21 loops=1)",
+      "        Workers Planned: 2",
+      "        Params Evaluated: $1",
+      "        Workers Launched: 2",
+      "        Buffers: shared hit=2724 read=1524",
+      "        ->  Sort  (cost=5240.93..5240.95 rows=7 width=17) (actual time=23.115..23.116 rows=7 loops=3)",
+      "              Sort Key: reconciliation_results.status",
+      "              Sort Method: quicksort  Memory: 25kB",
+      "              Buffers: shared hit=2723 read=1524",
+      "              Worker 0:  Sort Method: quicksort  Memory: 25kB",
+      "              Worker 1:  Sort Method: quicksort  Memory: 25kB",
+      "              ->  Partial HashAggregate  (cost=5240.76..5240.83 rows=7 width=17) (actual time=23.071..23.073 rows=7 loops=3)",
+      "                    Group Key: reconciliation_results.status",
+      "                    Batches: 1  Memory Usage: 24kB",
+      "                    Buffers: shared hit=2707 read=1524",
+      "                    Worker 0:  Batches: 1  Memory Usage: 24kB",
+      "                    Worker 1:  Batches: 1  Memory Usage: 24kB",
+      "                    ->  Parallel Seq Scan on reconciliation_results  (cost=0.00..5072.47 rows=33659 width=9) (actual time=6.631..15.025 rows=33667 loops=3)",
+      "                          Filter: (run_id = $1)",
+      "                          Rows Removed by Filter: 20200",
+      "                          Buffers: shared hit=2707 read=1524",
+      "Planning:",
+      "  Buffers: shared hit=9 read=1",
+      "Planning Time: 0.846 ms",
+      "Execution Time: 71.003 ms"
+    ]
+  },
+  "coldJvmLaunchToHealthUpMs": 29929,
+  "recovery": {
+    "runId": 19,
+    "status": "FAILED",
+    "reason": "Reconciliation work was interrupted before it committed.",
+    "victim": "ledgerpulse-recovery-primary",
+    "alreadyReadySurvivor": "ledgerpulse-recovery-standby",
+    "killIssuedToFailedMs": 1055.37,
+    "killCommandReturnedToFailedMs": 584.81,
+    "pollIntervalMs": 100,
+    "visibleResults": 0,
+    "failureAuditRows": 1,
+    "ledgerHashUnchanged": true,
+    "unchangedCounts": {
+      "orders": 5,
+      "payments": 6,
+      "refunds": 1,
+      "settlements": 5,
+      "cases": 5,
+      "reversals": 0,
+      "priorResults": 12
+    },
+    "workerPollMs": 1000,
+    "heldTable": "public.investigation_cases",
+    "progressAtGatePercent": 70,
+    "concurrentLaunchToObservedHealthUpMs": {
+      "primary": 52959,
+      "standby": 53793
+    }
+  },
+  "verification": {
+    "defaultMavenSuite": {
+      "unitProperty": 19,
+      "configuration": 1,
+      "integration": 44,
+      "skipped": 30,
+      "failed": 0,
+      "errors": 0
+    },
+    "postgresql16Repeats": {
+      "ReconciliationLifecycleTest": 6,
+      "ResolutionWorkflowTest": 6
+    },
+    "frontendProductionBuild": "pass",
+    "chromiumPublicPreviewRuns": 1,
+    "chromiumPreviewWidthsPx": [
+      1440,
+      1024,
+      768,
+      390
+    ],
+    "chromiumPreviewScenarios": 3,
+    "postgresqlVersion": "16.16",
+    "successfulMigrationsPerPostgresqlRegressionDatabase": 13
+  },
+  "coldSpringApplicationStartupMs": 27504
+}

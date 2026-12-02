@@ -8,6 +8,7 @@ import com.portfolio.billingreconciliation.domain.OrderEntity;
 import com.portfolio.billingreconciliation.domain.PaymentEntity;
 import com.portfolio.billingreconciliation.domain.ProviderSettlementEntity;
 import com.portfolio.billingreconciliation.domain.RefundEntity;
+import com.portfolio.billingreconciliation.repository.AppLockRepository;
 import com.portfolio.billingreconciliation.repository.ImportErrorRepository;
 import com.portfolio.billingreconciliation.repository.ImportJobRepository;
 import com.portfolio.billingreconciliation.repository.OrderRepository;
@@ -21,7 +22,9 @@ import com.portfolio.billingreconciliation.web.dto.ImportQualitySummaryResponse;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import jakarta.persistence.EntityManager;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.io.InputStreamReader;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +42,9 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -54,7 +60,9 @@ public class CsvImportService {
     private final ImportJobRepository importJobRepository;
     private final ImportErrorRepository importErrorRepository;
     private final AuditService auditService;
-    private final AppLockService appLockService;
+    private final AppLockRepository appLockRepository;
+    private final EntityManager entityManager;
+    private final TransactionTemplate importTransaction;
     private final MeterRegistry meterRegistry;
 
     public CsvImportService(
@@ -65,7 +73,9 @@ public class CsvImportService {
             ImportJobRepository importJobRepository,
             ImportErrorRepository importErrorRepository,
             AuditService auditService,
-            AppLockService appLockService,
+            AppLockRepository appLockRepository,
+            EntityManager entityManager,
+            PlatformTransactionManager transactionManager,
             MeterRegistry meterRegistry) {
         this.orderRepository = orderRepository;
         this.paymentRepository = paymentRepository;
@@ -74,7 +84,10 @@ public class CsvImportService {
         this.importJobRepository = importJobRepository;
         this.importErrorRepository = importErrorRepository;
         this.auditService = auditService;
-        this.appLockService = appLockService;
+        this.appLockRepository = appLockRepository;
+        this.entityManager = entityManager;
+        this.importTransaction = new TransactionTemplate(transactionManager);
+        this.importTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.meterRegistry = meterRegistry;
     }
 
@@ -123,7 +136,7 @@ public class CsvImportService {
         job.setSourceBatchId(normalizedBatchId);
         job.setIdempotencyKey(idempotencyKey);
         job.setMessage("Import started.");
-        job = importJobRepository.save(job);
+        importTransaction.executeWithoutResult(status -> importJobRepository.save(job));
         log.info(
                 "event=import_started jobId={} type={} filename={} sourceBatchId={} fileHash={}",
                 job.getId(),
@@ -132,57 +145,60 @@ public class CsvImportService {
                 normalizedBatchId,
                 fileHash);
 
+        ImportJobEntity finished;
         try {
-            ImportOutcome outcome = switch (importType) {
-                case ORDERS -> importOrders(job, file);
-                case PAYMENTS -> importPayments(job, file);
-                case REFUNDS -> importRefunds(job, file);
-                case PROVIDER_SETTLEMENTS -> importSettlements(job, file);
-            };
-            job.setRowsProcessed(outcome.rowsProcessed());
-            job.setErrorCount(outcome.errorCount());
-            job.setDurationMs(Duration.between(startedAt, OffsetDateTime.now()).toMillis());
-            if (outcome.errorCount() > 0) {
-                job.setStatus(JobStatus.FAILED);
-                job.setMessage("Validation failed for " + outcome.errorCount()
-                        + " rows. Ledger table was not replaced.");
-            } else {
-                job.setStatus(JobStatus.COMPLETED);
-                job.setMessage("Imported " + outcome.rowsProcessed() + " rows.");
-            }
-            ImportJobEntity saved = importJobRepository.save(job);
-            String action = outcome.errorCount() > 0 ? "IMPORT_VALIDATION_FAILED" : "IMPORT_COMPLETED";
-            auditService.record(action, "IMPORT_JOB", saved.getId().toString(), saved.getMessage());
-            recordImportMetrics(importType, saved);
-            log.info(
-                    "event=import_finished jobId={} type={} status={} rowsProcessed={} errorCount={} durationMs={}",
-                    saved.getId(),
-                    importType,
-                    saved.getStatus(),
-                    saved.getRowsProcessed(),
-                    saved.getErrorCount(),
-                    saved.getDurationMs());
-            return toResponse(saved);
-        } catch (RuntimeException | IOException ex) {
+            finished = importTransaction.execute(status -> {
+                try {
+                    return processImport(importType, file, job, startedAt);
+                } catch (IOException ex) {
+                    throw new UncheckedIOException(ex);
+                }
+            });
+        } catch (RuntimeException ex) {
             job.setStatus(JobStatus.FAILED);
+            job.setRowsProcessed(0);
             job.setErrorCount(Math.max(job.getErrorCount(), 1));
             job.setDurationMs(Duration.between(startedAt, OffsetDateTime.now()).toMillis());
             job.setMessage(limitMessage(ex.getMessage()));
-            ImportJobEntity saved = importJobRepository.save(job);
-            auditService.record(
-                    "IMPORT_FAILED",
-                    "IMPORT_JOB",
-                    saved.getId().toString(),
-                    importType + " import failed for " + file.getOriginalFilename());
-            recordImportMetrics(importType, saved);
-            log.warn(
-                    "event=import_failed jobId={} type={} durationMs={} message=\"{}\"",
-                    saved.getId(),
-                    importType,
-                    saved.getDurationMs(),
-                    saved.getMessage());
+            importTransaction.executeWithoutResult(status -> {
+                importJobRepository.save(job);
+                auditService.record("IMPORT_FAILED", "IMPORT_JOB", job.getId().toString(),
+                        importType + " import failed for " + file.getOriginalFilename());
+            });
+            recordImportMetrics(importType, job);
+            log.warn("event=import_failed jobId={} type={} durationMs={}", job.getId(), importType, job.getDurationMs());
             throw new IllegalArgumentException("Import failed: " + limitMessage(ex.getMessage()), ex);
         }
+        recordImportMetrics(importType, finished);
+        log.info("event=import_finished jobId={} type={} status={} rowsProcessed={} errorCount={} durationMs={}",
+                finished.getId(), importType, finished.getStatus(), finished.getRowsProcessed(),
+                finished.getErrorCount(), finished.getDurationMs());
+        return toResponse(finished);
+    }
+
+    private ImportJobEntity processImport(ImportType importType, MultipartFile file,
+            ImportJobEntity job, OffsetDateTime startedAt) throws IOException {
+        ImportOutcome outcome = switch (importType) {
+            case ORDERS -> importOrders(job, file);
+            case PAYMENTS -> importPayments(job, file);
+            case REFUNDS -> importRefunds(job, file);
+            case PROVIDER_SETTLEMENTS -> importSettlements(job, file);
+        };
+        job.setRowsProcessed(outcome.rowsProcessed());
+        job.setErrorCount(outcome.errorCount());
+        job.setDurationMs(Duration.between(startedAt, OffsetDateTime.now()).toMillis());
+        if (outcome.errorCount() > 0) {
+            job.setStatus(JobStatus.FAILED);
+            job.setMessage("Validation failed for " + outcome.errorCount()
+                    + " rows. Ledger table was not replaced.");
+        } else {
+            job.setStatus(JobStatus.COMPLETED);
+            job.setMessage("Imported " + outcome.rowsProcessed() + " rows.");
+        }
+        ImportJobEntity saved = importJobRepository.save(job);
+        String action = outcome.errorCount() > 0 ? "IMPORT_VALIDATION_FAILED" : "IMPORT_COMPLETED";
+        auditService.record(action, "IMPORT_JOB", saved.getId().toString(), saved.getMessage());
+        return saved;
     }
 
     public List<ImportJobResponse> recentJobs() {
@@ -211,7 +227,7 @@ public class CsvImportService {
 
     public List<ImportErrorResponse> errors(Long jobId) {
         if (!importJobRepository.existsById(jobId)) {
-            throw new IllegalArgumentException("Unknown import job: " + jobId);
+            throw new ResourceNotFoundException("Unknown import job: " + jobId);
         }
         return importErrorRepository.findTop100ByJobIdOrderByRowNumberAsc(jobId).stream()
                 .map(error -> new ImportErrorResponse(
@@ -310,31 +326,29 @@ public class CsvImportService {
             return new ImportOutcome(rowsProcessed, errorCount);
         }
 
-        appLockService.acquire(AppLockService.LEDGER_PROMOTION, "import-job-" + job.getId());
-        try {
-            repository.deleteAllInBatch();
-            int persisted = 0;
-            List<T> batch = new java.util.ArrayList<>(BATCH_SIZE);
-            try (CSVParser parser = parser(file)) {
-                for (CSVRecord record : parser) {
-                    batch.add(mapper.map(record));
-                    if (batch.size() >= BATCH_SIZE) {
-                        persisted += batch.size();
-                        repository.saveAll(batch);
-                        repository.flush();
-                        batch.clear();
-                    }
+        // PostgreSQL holds this row lock through the ledger, job and audit commit.
+        appLockRepository.lockByName(AppLockService.LEDGER_PROMOTION).orElseThrow().advanceLedgerRevision();
+        repository.deleteAllInBatch();
+        int persisted = 0;
+        List<T> batch = new java.util.ArrayList<>(BATCH_SIZE);
+        try (CSVParser parser = parser(file)) {
+            for (CSVRecord record : parser) {
+                batch.add(mapper.map(record));
+                if (batch.size() >= BATCH_SIZE) {
+                    persisted += batch.size();
+                    repository.saveAll(batch);
+                    repository.flush();
+                    entityManager.clear();
+                    batch.clear();
                 }
             }
-            if (!batch.isEmpty()) {
-                persisted += batch.size();
-                repository.saveAll(batch);
-                repository.flush();
-            }
-            return new ImportOutcome(persisted, 0);
-        } finally {
-            appLockService.release(AppLockService.LEDGER_PROMOTION);
         }
+        if (!batch.isEmpty()) {
+            persisted += batch.size();
+            repository.saveAll(batch);
+            repository.flush();
+        }
+        return new ImportOutcome(persisted, 0);
     }
 
     private <T> void saveInBatches(List<T> rows, JpaRepository<T, Long> repository) {
@@ -342,6 +356,7 @@ public class CsvImportService {
             int end = Math.min(start + BATCH_SIZE, rows.size());
             repository.saveAll(rows.subList(start, end));
             repository.flush();
+            entityManager.clear();
         }
     }
 

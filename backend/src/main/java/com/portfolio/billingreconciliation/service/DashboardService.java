@@ -7,6 +7,7 @@ import com.portfolio.billingreconciliation.domain.ReconciliationRunEntity;
 import com.portfolio.billingreconciliation.domain.ReconciliationStatus;
 import com.portfolio.billingreconciliation.repository.ExceptionWorkflowEventRepository;
 import com.portfolio.billingreconciliation.repository.OrderRepository;
+import com.portfolio.billingreconciliation.repository.InvestigationCaseRepository;
 import com.portfolio.billingreconciliation.repository.PaymentRepository;
 import com.portfolio.billingreconciliation.repository.ReconciliationResultRepository;
 import com.portfolio.billingreconciliation.repository.ReconciliationRunRepository;
@@ -28,7 +29,9 @@ import java.util.Map;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DashboardService {
@@ -38,6 +41,8 @@ public class DashboardService {
     private final ReconciliationResultRepository resultRepository;
     private final ExceptionWorkflowEventRepository workflowEventRepository;
     private final AuditService auditService;
+    private final InvestigationCaseRepository cases;
+    private final CaseAssignees assignees;
 
     public DashboardService(
             OrderRepository orderRepository,
@@ -45,13 +50,15 @@ public class DashboardService {
             ReconciliationRunRepository runRepository,
             ReconciliationResultRepository resultRepository,
             ExceptionWorkflowEventRepository workflowEventRepository,
-            AuditService auditService) {
+            AuditService auditService, InvestigationCaseRepository cases, CaseAssignees assignees) {
         this.orderRepository = orderRepository;
         this.paymentRepository = paymentRepository;
         this.runRepository = runRepository;
         this.resultRepository = resultRepository;
         this.workflowEventRepository = workflowEventRepository;
         this.auditService = auditService;
+        this.cases = cases;
+        this.assignees = assignees;
     }
 
     public DashboardSummaryResponse summary(Long requestedRunId) {
@@ -185,9 +192,19 @@ public class DashboardService {
         }
     }
 
-    public ExceptionResponse updateException(Long resultId, UpdateExceptionRequest request) {
-        ReconciliationResultEntity result = resultRepository.findById(resultId)
-                .orElseThrow(() -> new IllegalArgumentException("Unknown reconciliation result: " + resultId));
+    @Transactional
+    public ExceptionResponse updateException(Long resultId, UpdateExceptionRequest request, boolean manager) {
+        return updateException(resultId, request, manager, false);
+    }
+
+    void recordVerifiedCorrection(ReconciliationResultEntity source, java.util.UUID requestId) {
+        updateException(source.getId(), new UpdateExceptionRequest(OperationalStatus.RESOLVED, source.getAssignee(),
+                source.getOperationsNote(), "Verified synthetic correction " + requestId), true, true);
+    }
+
+    private ExceptionResponse updateException(Long resultId, UpdateExceptionRequest request, boolean manager, boolean verified) {
+        ReconciliationResultEntity result = resultRepository.lockById(resultId)
+                .orElseThrow(() -> new ResourceNotFoundException("Unknown reconciliation result: " + resultId));
         if (result.getStatus() == ReconciliationStatus.MATCHED) {
             throw new IllegalArgumentException("Matched rows cannot be moved through the exception workflow.");
         }
@@ -195,10 +212,20 @@ public class DashboardService {
                 ? result.getOperationalStatus()
                 : request.operationalStatus();
         OperationalStatus previousStatus = result.getOperationalStatus();
+        if (!manager && (isTerminal(previousStatus) || isTerminal(nextStatus))) {
+            throw new AccessDeniedException("A manager is required to change a resolved or waived exception.");
+        }
+        if (!verified && nextStatus == OperationalStatus.RESOLVED && previousStatus != OperationalStatus.RESOLVED
+                && cases.existsBySourceIdAndScenarioIdIsNotNull(resultId)) {
+            throw new ConflictException("Use an approved correction for financial resolution, or WAIVED for administrative closure.");
+        }
         String previousAssignee = result.getAssignee();
         if ((nextStatus == OperationalStatus.RESOLVED || nextStatus == OperationalStatus.WAIVED)
                 && isBlank(request.resolutionReason())) {
             throw new IllegalArgumentException("resolutionReason is required when resolving or waiving an exception.");
+        }
+        if (!verified && cases.existsBySourceId(resultId)) {
+            assignees.requireMember(optional(request.assignee()));
         }
         result.setOperationalStatus(nextStatus);
         result.setAssignee(limit(optional(request.assignee()), 128));
@@ -224,7 +251,7 @@ public class DashboardService {
 
     public List<ExceptionWorkflowEventResponse> workflowEvents(Long resultId) {
         if (!resultRepository.existsById(resultId)) {
-            throw new IllegalArgumentException("Unknown reconciliation result: " + resultId);
+            throw new ResourceNotFoundException("Unknown reconciliation result: " + resultId);
         }
         return workflowEventRepository.findTop50ByResultIdOrderByCreatedAtDesc(resultId).stream()
                 .map(event -> new ExceptionWorkflowEventResponse(
@@ -258,10 +285,20 @@ public class DashboardService {
         return event;
     }
 
+    public void requireRunIfSpecified(Long runId) {
+        if (runId != null) {
+            resolveRun(runId);
+        }
+    }
+
+    private boolean isTerminal(OperationalStatus status) {
+        return status == OperationalStatus.RESOLVED || status == OperationalStatus.WAIVED;
+    }
+
     private ReconciliationRunEntity resolveRun(Long requestedRunId) {
         if (requestedRunId != null) {
             return runRepository.findById(requestedRunId)
-                    .orElseThrow(() -> new IllegalArgumentException("Unknown reconciliation run: " + requestedRunId));
+                    .orElseThrow(() -> new ResourceNotFoundException("Unknown reconciliation run: " + requestedRunId));
         }
         return runRepository.findTopByOrderByStartedAtDesc().orElse(null);
     }

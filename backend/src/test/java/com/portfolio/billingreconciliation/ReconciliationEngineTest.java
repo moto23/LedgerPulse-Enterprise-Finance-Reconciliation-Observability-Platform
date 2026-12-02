@@ -24,12 +24,16 @@ class ReconciliationEngineTest {
         PaymentEntity first = payment("PAY-1", "ORD-1", "100.00", "USD");
         PaymentEntity second = payment("PAY-2", "ORD-1", "100.00", "USD");
 
+        var earlier = settlement(first, "2026-01-02T10:01:00Z");
+        var latest = settlement(second, "2026-01-03T10:01:00+02:00");
+        var unrelated = settlement(payment("PAY-OTHER", "ORD-OTHER", "100.00", "USD"), "2026-01-04T10:01:00Z");
         List<ReconciliationResultDraft> results =
-                engine.reconcile(List.of(order), List.of(first, second), List.of(), List.of());
+                engine.reconcile(List.of(order), List.of(first, second), List.of(), List.of(unrelated, latest, earlier));
 
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().status()).isEqualTo(ReconciliationStatus.DUPLICATE_PAYMENT);
         assertThat(results.getFirst().mismatchAmount()).isEqualByComparingTo("100.00");
+        assertThat(results.getFirst().actualSettlementAt()).isEqualTo(latest.getSettledAt());
     }
 
     @Test
@@ -110,5 +114,12 @@ class ReconciliationEngineTest {
         refund.setAmount(new BigDecimal(amount));
         refund.setCurrency(currency);
         return refund;
+    }
+
+    private ProviderSettlementEntity settlement(PaymentEntity payment, String settledAt) {
+        var item = new ProviderSettlementEntity();
+        item.setPaymentId(payment.getPaymentId());
+        item.setSettledAt(OffsetDateTime.parse(settledAt));
+        return item;
     }
 }

@@ -1,0 +1,1 @@
+Synthetic LedgerPulse policy. Preserve original observations and cite specific evidence identifiers. Distinguish recorded facts from derived findings and describe missing evidence. Record verification and correction history.

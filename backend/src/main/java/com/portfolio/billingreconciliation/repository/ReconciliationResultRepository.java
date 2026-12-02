@@ -7,11 +7,18 @@ import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import jakarta.persistence.LockModeType;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface ReconciliationResultRepository extends JpaRepository<ReconciliationResultEntity, Long> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from ReconciliationResultEntity r where r.id = :id")
+    Optional<ReconciliationResultEntity> lockById(Long id);
+
     Page<ReconciliationResultEntity> findByRunId(Long runId, Pageable pageable);
 
     @Query("""
@@ -20,8 +27,8 @@ public interface ReconciliationResultRepository extends JpaRepository<Reconcilia
               and r.status <> :matchedStatus
               and (:status is null or r.status = :status)
               and (:operationalStatus is null or r.operationalStatus = :operationalStatus)
-              and (:search is null or lower(coalesce(r.orderId, '')) like lower(concat('%', :search, '%'))
-                   or lower(coalesce(r.paymentId, '')) like lower(concat('%', :search, '%')))
+              and (cast(:search as String) is null or lower(coalesce(r.orderId, '')) like lower(concat('%', cast(:search as String), '%'))
+                   or lower(coalesce(r.paymentId, '')) like lower(concat('%', cast(:search as String), '%')))
             order by r.id desc
             """)
     Page<ReconciliationResultEntity> searchExceptions(
@@ -48,8 +55,8 @@ public interface ReconciliationResultRepository extends JpaRepository<Reconcilia
               and r.status <> :matchedStatus
               and (:status is null or r.status = :status)
               and (:operationalStatus is null or r.operationalStatus = :operationalStatus)
-              and (:search is null or lower(coalesce(r.orderId, '')) like lower(concat('%', :search, '%'))
-                   or lower(coalesce(r.paymentId, '')) like lower(concat('%', :search, '%')))
+              and (cast(:search as String) is null or lower(coalesce(r.orderId, '')) like lower(concat('%', cast(:search as String), '%'))
+                   or lower(coalesce(r.paymentId, '')) like lower(concat('%', cast(:search as String), '%')))
             order by r.id asc
             """)
     List<ReconciliationResultEntity> exportExceptions(

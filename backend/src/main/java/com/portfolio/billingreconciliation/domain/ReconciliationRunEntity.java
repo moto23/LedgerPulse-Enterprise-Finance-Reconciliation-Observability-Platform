@@ -26,6 +26,12 @@ public class ReconciliationRunEntity extends AuditedEntity {
     @Column(name = "started_at", nullable = false)
     private OffsetDateTime startedAt;
 
+    @Column(name = "requested_by", nullable = false, length = 64)
+    private String requestedBy = "system";
+
+    @Column(name = "execution_started_at")
+    private OffsetDateTime executionStartedAt;
+
     @Column(name = "finished_at")
     private OffsetDateTime finishedAt;
 
@@ -100,6 +106,18 @@ public class ReconciliationRunEntity extends AuditedEntity {
 
     public void setStartedAt(OffsetDateTime startedAt) {
         this.startedAt = startedAt;
+    }
+
+    public String getRequestedBy() {
+        return requestedBy;
+    }
+
+    public void setRequestedBy(String requestedBy) {
+        this.requestedBy = requestedBy;
+    }
+
+    public OffsetDateTime getExecutionStartedAt() {
+        return executionStartedAt;
     }
 
     public OffsetDateTime getFinishedAt() {

@@ -27,6 +27,9 @@ public class ImportJobEntity extends AuditedEntity {
     @Column(nullable = false)
     private JobStatus status;
 
+    @Column(name = "failure_attempt", nullable = false)
+    private long failureAttempt;
+
     @Column(name = "rows_processed", nullable = false)
     private int rowsProcessed;
 
@@ -74,6 +77,7 @@ public class ImportJobEntity extends AuditedEntity {
 
     public void setStatus(JobStatus status) {
         this.status = status;
+        this.failureAttempt = status == JobStatus.FAILED && id != null ? id : 0;
     }
 
     public int getRowsProcessed() {
