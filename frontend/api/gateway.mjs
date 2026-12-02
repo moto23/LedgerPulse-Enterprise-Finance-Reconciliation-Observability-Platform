@@ -79,7 +79,7 @@ export default {
     }
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel();
-      return problem(503, 'Demo gateway is unavailable.');
+      return problem(502, 'The API gateway received an unexpected redirect.');
     }
     const contentType = response.headers.get('content-type') ?? '';
     if (contentType.startsWith('text/html')) {

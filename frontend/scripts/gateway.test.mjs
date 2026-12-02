@@ -44,7 +44,7 @@ test('preserves an authenticated write and forwards separate session cookies', a
 });
 
 test('preserves gateway throttling and reports a sleeping origin', async () => {
-  for (const [upstreamStatus, expected] of [[429, 429], [200, 503], [302, 503]]) {
+  for (const [upstreamStatus, expected] of [[429, 429], [200, 503], [302, 502]]) {
     globalThis.fetch = async () => new Response('<html></html>', {
       status: upstreamStatus, headers: { 'Content-Type': 'text/html' },
     });

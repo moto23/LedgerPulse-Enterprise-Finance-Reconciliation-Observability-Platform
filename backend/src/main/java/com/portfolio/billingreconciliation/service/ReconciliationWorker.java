@@ -24,7 +24,7 @@ class ReconciliationWorker {
 
     @Scheduled(fixedDelayString = "${billing.reconciliation.poll-delay-ms:1000}")
     void poll() {
-        for (String schema : workspaces.schemas()) {
+        for (String schema : workspaces.activeEventSchemas()) {
             try (var ignored = WorkspaceContext.open(schema)) {
                 reconciliationService.processPendingRun();
             } catch (RuntimeException ex) {

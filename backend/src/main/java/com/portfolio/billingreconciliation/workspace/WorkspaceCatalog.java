@@ -25,13 +25,16 @@ public class WorkspaceCatalog {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final int demoCapacity;
+    private final boolean reclaimExpiredDemos;
 
     WorkspaceCatalog(@Qualifier("physicalDataSource") DataSource physicalDataSource,
-            @Value("${app.security.demo-capacity:0}") int demoCapacity) {
+            @Value("${app.security.demo-capacity:0}") int demoCapacity,
+            @Value("${app.security.reclaim-expired-demos:false}") boolean reclaimExpiredDemos) {
         this.physicalDataSource = physicalDataSource;
         this.jdbc = new JdbcTemplate(physicalDataSource);
         this.transaction = new TransactionTemplate(new DataSourceTransactionManager(physicalDataSource));
         this.demoCapacity = demoCapacity;
+        this.reclaimExpiredDemos = reclaimExpiredDemos;
     }
 
     public List<String> schemas() {
@@ -51,11 +54,9 @@ public class WorkspaceCatalog {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Demo workspaces are disabled.");
         }
         String schema = "demo_" + (attempt == null ? UUID.randomUUID().toString().replace("-", "") : attemptHash(attempt));
+        if (reclaimExpiredDemos) reclaimExpiredDemo();
         return transaction.execute(status -> {
-            if (jdbc.queryForList("""
-                    select schema_name from public.workspace_catalog
-                    where schema_name = 'public' for update skip locked
-                    """, String.class).isEmpty()) {
+            if (!tryLockAdmission()) {
                 throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Demo setup is busy. Try again shortly.");
             }
             var existing = jdbc.query("""
@@ -79,6 +80,39 @@ public class WorkspaceCatalog {
             jdbc.update("insert into public.workspace_catalog (schema_name, expires_at) values (?, ?)", schema, expiresAt);
             return new DemoWorkspace(schema, expiresAt);
         });
+    }
+
+    private boolean tryLockAdmission() {
+        return !jdbc.queryForList("""
+                select schema_name from public.workspace_catalog
+                where schema_name = 'public' for update skip locked
+                """, String.class).isEmpty();
+    }
+
+    private void reclaimExpiredDemo() {
+        try {
+            transaction.executeWithoutResult(status -> {
+                if (!tryLockAdmission()) return;
+                // Protect requests already in flight at expiry and bound DDL waits on active transactions.
+                jdbc.execute("set local lock_timeout = '250ms'");
+                jdbc.execute("set local statement_timeout = '2s'");
+                var expired = jdbc.queryForList("""
+                        select schema_name from public.workspace_catalog
+                        where expires_at <= current_timestamp - interval '5 minutes'
+                        and schema_name ~ '^demo_[0-9a-f]{32}$'
+                        order by expires_at, schema_name limit 1 for update skip locked
+                        """, String.class);
+                if (expired.isEmpty()) return;
+                String schema = expired.getFirst();
+                if (!WorkspaceContext.isDemoSchema(schema)) throw new IllegalStateException("Invalid expired demo schema");
+                jdbc.execute("drop schema if exists " + schema + " cascade");
+                jdbc.update("delete from public.workspace_catalog where schema_name = ?", schema);
+            });
+        } catch (org.springframework.dao.DataAccessException error) {
+            if (!(error.getMostSpecificCause() instanceof java.sql.SQLException sql)
+                    || !List.of("55P03", "57014").contains(sql.getSQLState())) throw error;
+            // Keep the schema and catalog row. A later admission can try again.
+        }
     }
 
     private static String attemptHash(String attempt) {

@@ -37,6 +37,7 @@ app:
     allowed-origins: ${PUBLIC_HTTPS_ORIGIN}
   security:
     private-training: false
+    reclaim-expired-demos: true
   investigation-ai:
     mode: offline
     concurrent-requests: 1

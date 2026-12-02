@@ -144,10 +144,16 @@ export async function request<T>(path: string, options?: RequestInit, decode?: (
     const csrf = await request<{ headerName: string; token: string }>('/api/auth/csrf', { signal: options.signal });
     headers.set(csrf.headerName, csrf.token);
   }
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers, credentials: 'include' });
+  const signal = options?.signal ?? AbortSignal.timeout(options?.method && options.method !== 'GET' ? 90_000 : 20_000);
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers, credentials: 'include', signal });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const message = typeof body?.message === 'string' ? body.message : `Request failed with ${response.status}`;
+    const message = response.status === 401
+      ? (path === '/api/auth/login' ? 'Sign-in failed. Check your credentials or start an isolated demo.' : 'Session expired. Sign in again or resume an isolated demo.')
+      : typeof body?.message === 'string' ? body.message
+      : response.status === 403 ? 'This session is not authorized for the requested action.'
+      : response.status === 429 ? 'Request limit reached. Wait briefly and retry.'
+      : `Request failed with ${response.status}`;
     if (response.status === 401 && !path.startsWith('/api/auth/')) {
       window.dispatchEvent(new Event('ledgerpulse-session-expired'));
     }
@@ -170,7 +176,9 @@ export async function getCurrentUser(signal?: AbortSignal): Promise<UserSession 
 
 export async function signIn(username: string, password: string): Promise<UserSession> {
   await request('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username, password }) });
-  return request('/api/auth/me');
+  const user = await getCurrentUser();
+  if (!user) throw new ApiError('Sign-in succeeded but the session could not be restored. Retry sign-in.', 401);
+  return user;
 }
 
 export async function startDemo(signal?: AbortSignal): Promise<UserSession> {
@@ -178,8 +186,8 @@ export async function startDemo(signal?: AbortSignal): Promise<UserSession> {
   return request('/api/auth/demo', { method: 'POST', signal });
 }
 
-export async function waitForDemoBackend(): Promise<void> {
-  const deadline = AbortSignal.timeout(270_000);
+export async function waitForDemoBackend(signal?: AbortSignal): Promise<void> {
+  const deadline = AbortSignal.any([AbortSignal.timeout(270_000), ...(signal ? [signal] : [])]);
   while (!deadline.aborted) {
     try {
       const response = await fetch('/api/readiness', { signal: deadline, cache: 'no-store' });

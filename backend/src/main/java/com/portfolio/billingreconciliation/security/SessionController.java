@@ -82,7 +82,13 @@ class SessionController {
         if (attempt != null && !attempt.matches("[a-f0-9]{32}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid demo attempt.");
         }
-        var workspace = catalog.createDemo(attempt);
+        WorkspaceCatalog.DemoWorkspace workspace;
+        try {
+            workspace = catalog.createDemo(attempt);
+        } catch (ResponseStatusException error) {
+            if (error.getStatusCode() == HttpStatus.GONE) demoCookie(response, "", Duration.ZERO);
+            throw error;
+        }
         var principal = new DemoPrincipal("demo-" + workspace.schema().substring("demo_".length()),
                 workspace.schema(), workspace.expiresAt());
         var authentication = UsernamePasswordAuthenticationToken.authenticated(principal, null,
