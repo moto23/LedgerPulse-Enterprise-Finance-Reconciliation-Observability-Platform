@@ -20,7 +20,8 @@ import InvestigationStudio from './studio/InvestigationStudio';
 import LandingPage from './landing/LandingPage';
 import type { ShowcaseScenario } from './landing/showcaseScenarios';
 import { navigateStudio, useStudioLocation } from './studio/studioState';
-import AccountAccess, { type Registration } from './auth/AccountAccess';
+import AccountAccess from './auth/AccountAccess';
+import type { Registration } from './api';
 import ProfileMenu, { type ProfileActions } from './auth/ProfileMenu';
 import {
   ApiError,
@@ -209,8 +210,7 @@ export default function App() {
   function handleRegister(details: Registration) {
     return changeSession(async () => {
       await ensureBackendReady();
-      await registerAccount(details);
-      return null;
+      return registerAccount(details);
     });
   }
 
@@ -232,7 +232,8 @@ export default function App() {
   }
 
   return <AccountAccess loading={loading} busy={busy} starting={startingBackend} message={message}
-    onSignIn={handleSignIn} onRegister={handleRegister} onDemo={() => void changeSession(prepareDemoSession)} />;
+    onSignIn={handleSignIn} onRegister={handleRegister} onModeChange={() => setMessage('')}
+    onDemo={() => void changeSession(prepareDemoSession)} />;
 }
 
 function Workspace({ user, sessionMessage, ...profile }: ProfileActions & {

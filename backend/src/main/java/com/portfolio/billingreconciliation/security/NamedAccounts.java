@@ -8,6 +8,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -54,42 +55,35 @@ class NamedAccounts {
         return accounts.isEmpty() ? null : accounts.getFirst();
     }
 
-    void register(String displayName, String email, String password, String confirmation, String invite) {
+    Account register(String displayName, String email, String password, String confirmation) {
         if (!registrationEnabled()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         displayName = name(displayName);
         email = email == null ? "" : email.strip().toLowerCase(Locale.ROOT);
         if (!validEmail(email)) throw invalid("Enter a valid email address of up to 254 characters.");
         validatePassword(password, confirmation, email, displayName);
-        if (invite == null || !invite.matches("[A-Za-z0-9_-]{43}")) throw declined();
-        String inviteDigest = digest(invite);
-        if (jdbc.queryForList("""
-                select digest from public.account_invite
-                where digest=? and used_at is null and expires_at > current_timestamp
-                """, String.class, inviteDigest).isEmpty()) throw declined();
-        String hash = passwords.encode(password);
-        String workspace = "acct_" + inviteDigest.substring(0, 32);
         String accountEmail = email;
         String accountName = displayName;
-        transaction.executeWithoutResult(status -> {
+        return transaction.execute(status -> {
             if (jdbc.queryForList("""
                     select schema_name from public.workspace_catalog
                     where schema_name='public' for update skip locked
                     """, String.class).isEmpty()) {
                 throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Account setup is busy. Try again shortly.");
             }
-            if (jdbc.update("""
-                    update public.account_invite set used_at=current_timestamp
-                    where digest=? and used_at is null and expires_at > current_timestamp
-                    """, inviteDigest) != 1 || !jdbc.queryForList("select email from public.named_account where email=?",
-                    String.class, accountEmail).isEmpty()) throw declined();
+            if (!jdbc.queryForList("select email from public.named_account where email=?",
+                    String.class, accountEmail).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "An account already uses this email. Try signing in.");
+            }
             long retained = jdbc.queryForList("select schema_name from information_schema.schemata where schema_name like 'acct%'",
-                    String.class).stream().filter(WorkspaceContext::isNamedSchema).filter(s -> !s.equals(workspace)).count();
+                    String.class).stream().filter(WorkspaceContext::isNamedSchema).count();
             if (retained >= capacity) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Account capacity reached.");
-            // Flyway can leave an unregistered schema on interruption. This invite always resumes the same allocation.
+            String hash = passwords.encode(password);
+            String workspace = "acct_" + UUID.randomUUID().toString().replace("-", "");
             catalog.provisionNamedWorkspace(workspace);
             jdbc.update("insert into public.named_account(workspace,email,display_name,password_hash) values (?,?,?,?)",
                     workspace, accountEmail, accountName, hash);
             audit(workspace, "ACCOUNT_CREATED");
+            return new Account(workspace, accountEmail, accountName, hash);
         });
     }
 
@@ -143,7 +137,7 @@ class NamedAccounts {
         return value;
     }
 
-    private static boolean validEmail(String email) {
+    static boolean validEmail(String email) {
         int at = email.indexOf('@');
         return at > 0 && at <= 64 && email.length() <= 254 && !email.contains("..")
                 && !email.startsWith(".") && email.charAt(at - 1) != '.'
@@ -173,10 +167,6 @@ class NamedAccounts {
 
     private static ResponseStatusException invalid(String message) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
-    }
-
-    private static ResponseStatusException declined() {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Account could not be created with those details.");
     }
 
     record Account(String workspace, String email, String displayName, String hash) {

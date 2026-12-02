@@ -76,9 +76,18 @@ class SessionController {
     }
 
     @PostMapping("/register")
-    ResponseEntity<Void> register(@RequestBody Registration details) {
-        accounts.register(details.fullName(), details.email(), details.password(), details.confirmPassword(), details.invite());
-        return ResponseEntity.status(HttpStatus.CREATED).build();
+    ResponseEntity<UserSession> register(@RequestBody Registration details, HttpServletRequest request,
+            HttpServletResponse response) {
+        var account = accounts.register(details.fullName(), details.email(), details.password(), details.confirmPassword());
+        var principal = new CredentialUser(account.workspace(), account.hash(), "ANALYST");
+        principal.eraseCredentials();
+        var authentication = UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities());
+        request.getSession();
+        request.changeSessionId();
+        csrfTokens.saveToken(null, request, response);
+        sessions.login(request, response, authentication);
+        return ResponseEntity.status(HttpStatus.CREATED).body(new UserSession(account.workspace(), "ANALYST",
+                account.workspace(), false, null, account.displayName(), account.email(), false, true));
     }
 
     @PatchMapping("/profile")
@@ -157,11 +166,11 @@ class SessionController {
             String displayName, String email, boolean emailVerified, boolean profileEditable) {
         @Override public String toString() { return "UserSession[redacted]"; }
     }
-    record AuthOptions(boolean inviteRegistration, boolean rememberDevice) {}
+    record AuthOptions(boolean registration, boolean rememberDevice) {}
     record ProfileUpdate(String fullName) {
         @Override public String toString() { return "ProfileUpdate[redacted]"; }
     }
-    record Registration(String fullName, String email, String password, String confirmPassword, String invite) {
+    record Registration(String fullName, String email, String password, String confirmPassword) {
         @Override public String toString() { return "Registration[redacted]"; }
     }
     record PasswordChange(String currentPassword, String password, String confirmPassword) {

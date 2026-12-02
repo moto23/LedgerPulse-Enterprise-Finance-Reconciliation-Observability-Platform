@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { authOptions, type AuthOptions } from '../api';
+import { authOptions, type AuthOptions, type Registration } from '../api';
 import './auth.css';
 
 const common = new Set(['password', 'passwordpassword', 'qwerty', 'qwertyuiop', 'letmein', 'letmeinletmein',
@@ -23,7 +23,12 @@ export function nameError(name: string) {
     ? 'Enter a full name of up to 100 characters.' : '';
 }
 
-export type Registration = { fullName: string; email: string; password: string; confirmPassword: string; invite: string };
+function validEmail(value: string) {
+  const email = value.toLowerCase();
+  const at = email.indexOf('@');
+  return at > 0 && at <= 64 && email.length <= 254 && !email.includes('..') && !email.startsWith('.')
+    && email[at - 1] !== '.' && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(email);
+}
 
 export function PasswordField({ name, label, autocomplete, describedBy, maxLength = 256 }: {
   name: string; label: string; autocomplete: 'new-password' | 'current-password'; describedBy?: string; maxLength?: number;
@@ -37,16 +42,16 @@ export function PasswordField({ name, label, autocomplete, describedBy, maxLengt
   </div>;
 }
 
-export default function AccountAccess({ loading, busy, starting, message, onSignIn, onRegister, onDemo }: {
+export default function AccountAccess({ loading, busy, starting, message, onSignIn, onRegister, onModeChange, onDemo }: {
   loading: boolean; busy: boolean; starting: boolean; message: string;
   onSignIn: (identifier: string, password: string, remember: boolean) => void;
   onRegister: (details: Registration) => Promise<boolean>;
+  onModeChange: () => void;
   onDemo: () => void;
 }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [options, setOptions] = useState<AuthOptions | null>(null);
   const [validation, setValidation] = useState('');
-  const [registered, setRegistered] = useState(false);
   const hosted = import.meta.env.VITE_DEPLOYMENT_SPLIT === 'true';
   useEffect(() => {
     if (loading) return;
@@ -61,29 +66,24 @@ export default function AccountAccess({ loading, busy, starting, message, onSign
     const value = (key: string) => String(form.get(key) ?? '');
     setValidation('');
     if (mode === 'login') {
-      if (!value('username').trim()) { setValidation('Enter your email or username.'); return; }
-      onSignIn(value('username').trim(), value('password'), form.has('remember'));
+      const identifier = value('username').trim();
+      if (!identifier) { setValidation('Enter your email or username.'); return; }
+      if (identifier.includes('@') && !validEmail(identifier)) { setValidation('Enter a valid email.'); return; }
+      if (!value('password')) { setValidation('Enter your password.'); return; }
+      onSignIn(identifier, value('password'), form.has('remember'));
       return;
     }
     const details = { fullName: value('fullName').trim(), email: value('email').trim(),
-      password: value('password'), confirmPassword: value('confirmPassword'), invite: value('invite').trim() };
-    const email = details.email.toLowerCase();
-    const at = email.indexOf('@');
-    const validEmail = at > 0 && at <= 64 && email.length <= 254 && !email.includes('..') && !email.startsWith('.')
-      && email[at - 1] !== '.' && /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(email);
-    const error = nameError(details.fullName) || (!validEmail ? 'Enter a valid email address of up to 254 characters.' : '')
-      || passwordError(details.password, details.confirmPassword, email, details.fullName)
-      || (!/^[A-Za-z0-9_-]{43}$/.test(details.invite) ? 'Enter the invitation code provided by the operator.' : '');
+      password: value('password'), confirmPassword: value('confirmPassword') };
+    const error = nameError(details.fullName) || (!validEmail(details.email) ? 'Enter a valid email.' : '')
+      || passwordError(details.password, details.confirmPassword, details.email, details.fullName);
     if (error) { setValidation(error); return; }
-    if (await onRegister(details)) {
-      setRegistered(true);
-      setMode('login');
-    }
+    await onRegister(details);
   }
 
   function switchMode() {
     setValidation('');
-    setRegistered(false);
+    onModeChange();
     setMode(mode === 'login' ? 'register' : 'login');
   }
 
@@ -92,16 +92,14 @@ export default function AccountAccess({ loading, busy, starting, message, onSign
       <a href="/">Back to LedgerPulse</a>
       <h1>{mode === 'login' ? 'Sign in to LedgerPulse' : 'Create an analyst account'}</h1>
       {loading ? <p role="status">Checking session…</p> : <>
-        {mode === 'register' && <p>Use an operator-issued invitation to open an isolated analyst workspace. Email recovery is unavailable.</p>}
-        {registered && <p role="status">Account created. Sign in with your email and password.</p>}
+        {mode === 'register' && <p>Email addresses are unverified. Email recovery is unavailable.</p>}
         {starting && <p role="status">The backend is starting. This can take a few minutes.</p>}
         {!starting && busy && <p role="status">{mode === 'register' ? 'Creating account…' : 'Connecting…'}</p>}
-        <form key={mode} onSubmit={submit}>
+        <form key={mode} onSubmit={submit} noValidate>
           {mode === 'register' ? <>
             <label>Full name<input name="fullName" autoComplete="name" required maxLength={200} /></label>
             <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
-            <label>Invitation code<input name="invite" autoComplete="off" spellCheck={false} required maxLength={43} /></label>
-            <small id="lp-password-rules">Use 15–128 characters. Spaces, symbols and pasted passphrases are supported.</small>
+            <small id="lp-password-rules">Use at least 15 characters.</small>
           </> : <label>Email or username<input name="username" autoComplete="username" required maxLength={254} /></label>}
           <PasswordField name="password" label="Password" autocomplete={mode === 'register' ? 'new-password' : 'current-password'}
             describedBy={mode === 'register' ? 'lp-password-rules' : undefined} maxLength={mode === 'login' ? 512 : 256} />
@@ -112,8 +110,8 @@ export default function AccountAccess({ loading, busy, starting, message, onSign
           <button className="lp-primary" disabled={busy}>{mode === 'login' ? 'Sign in' : 'Create account'}</button>
         </form>
         <div className="lp-auth-alternatives">
-          {((options?.inviteRegistration ?? hosted) || mode === 'register') && <button type="button" disabled={busy} onClick={switchMode}>
-            {mode === 'login' ? 'Create account with an invitation' : 'Return to sign in'}</button>}
+          {((options?.registration ?? hosted) || mode === 'register') && <button type="button" disabled={busy} onClick={switchMode}>
+            {mode === 'login' ? 'Create account' : 'Sign in'}</button>}
           <button type="button" onClick={onDemo} disabled={busy}>
             {starting ? 'Starting demo backend…' : 'Start isolated demo'}</button>
         </div>

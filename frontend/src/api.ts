@@ -153,7 +153,7 @@ export async function request<T>(path: string, options?: RequestInit, decode?: (
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const message = response.status === 401
-      ? (path === '/api/auth/login' ? 'Sign-in failed. Check your credentials or start an isolated demo.' : 'Session expired. Sign in again or resume an isolated demo.')
+      ? (path === '/api/auth/login' ? 'Invalid email, username or password.' : 'Session expired. Sign in again or resume an isolated demo.')
       : typeof body?.message === 'string' ? body.message
       : response.status === 403 ? 'This session is not authorized for the requested action.'
       : response.status === 429 ? 'Request limit reached. Wait briefly and retry.'
@@ -186,15 +186,17 @@ export async function signIn(username: string, password: string, remember = fals
   return user;
 }
 
-export type AuthOptions = { inviteRegistration: boolean; rememberDevice: boolean };
+export type AuthOptions = { registration: boolean; rememberDevice: boolean };
 
 export function authOptions(signal?: AbortSignal): Promise<AuthOptions> {
   return request('/api/auth/options', { signal });
 }
 
-export function registerAccount(details: { fullName: string; email: string; password: string; confirmPassword: string; invite: string }) {
-  return request<void>('/api/auth/register', { method: 'POST',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(details) }, () => undefined);
+export type Registration = { fullName: string; email: string; password: string; confirmPassword: string };
+
+export function registerAccount(details: Registration) {
+  return request<UserSession>('/api/auth/register', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(details) });
 }
 
 export function updateProfile(fullName: string) {

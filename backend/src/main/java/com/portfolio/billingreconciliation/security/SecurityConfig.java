@@ -76,7 +76,7 @@ class SecurityConfig {
                         return new CredentialUser(user.getUsername(), user.getPassword(), role);
                     }
                 }
-                if (normalized.contains("@") || WorkspaceContext.isNamedSchema(normalized)) {
+                if (NamedAccounts.validEmail(normalized) || WorkspaceContext.isNamedSchema(normalized)) {
                     NamedAccounts.Account account = accounts.find(normalized);
                     if (account != null) return new CredentialUser(account.workspace(), account.hash(), "ANALYST");
                 }
