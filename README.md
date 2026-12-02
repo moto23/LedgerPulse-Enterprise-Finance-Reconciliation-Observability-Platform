@@ -4,9 +4,9 @@ LedgerPulse imports order, payment, refund and settlement ledgers, runs determin
 
 The public showcase illustrates duplicate capture, excess refund and overdue settlement. Its launch action preselects the scenario in an isolated analyst workspace. Run Scenario Lab to generate actual case evidence. Independent approval and execution demonstrations use separate authorized accounts in private synthetic training. Overdue settlement can be waived administratively and remains financially unresolved. [Authentication and training setup](docs/security.md)
 
-The prepared public deployment profile uses **offline fixture AI** and **local report storage**. The investigation and export screens label the provider. Public demos have analyst access. Live Bedrock, S3 and Lambda verification and live model accuracy are pending. [Release settings and deployment gates](docs/security.md#public-deployment)
+The public deployment uses **offline fixture AI**, **ephemeral local report storage** and a broker-disabled profile. Public demos have analyst access. Live Bedrock, S3 and Lambda verification and live model accuracy are pending. [Release settings](docs/security.md#public-deployment)
 
-The card-free release candidate serves static pages from Vercel Hobby and forwards same-origin API requests through an authenticated NGINX gateway on Render Free. Java stays on loopback and uses isolated Neon PostgreSQL. The hosted URL and account-specific quotas are pending verification. [Deployment, rollback and shutdown](docs/deployment.md)
+The public site uses Vercel Hobby, Render Free and Neon Free. The landing page loads independently of the backend, which can sleep and wake when a visitor launches the demo. The public deployment has three retained demo slots. Expired demos require operator cleanup. [Open LedgerPulse](https://ledgerpulse-v2.vercel.app) · [Deployment, rollback and shutdown](docs/deployment.md)
 
 ## Problem
 
