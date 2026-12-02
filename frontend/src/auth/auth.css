@@ -44,14 +44,14 @@
 .lp-profile-panel dd { margin: 0; }
 .lp-profile-panel form, .lp-profile-panel label { display: grid; gap: 8px; }
 .lp-profile-panel form { margin-block: 12px; }
-.lp-profile-panel :is(button,input) {
+.lp-profile .lp-profile-panel :is(button,input) {
   color: var(--lp-paper-ink); background: var(--lp-paper-raised); min-height: 40px;
   padding: 8px; border: 1px solid var(--lp-paper-control); border-radius: 4px; font: inherit;
 }
 .lp-profile-panel input { width: 100%; }
 .lp-profile-panel button { cursor: pointer; }
 .lp-profile-panel button:hover, .lp-profile-panel button:active { border-color: var(--lp-copper-paper); }
-.lp-profile-panel .lp-profile-save { background: var(--lp-copper-paper); color: var(--lp-paper-raised); }
+.lp-profile .lp-profile-panel .lp-profile-save { background: var(--lp-copper-paper); color: var(--lp-paper-raised); }
 .lp-profile :focus-visible, .lp-account-access :focus-visible { outline: 2px solid var(--lp-focus-paper); outline-offset: 3px; }
 .lp-profile summary:focus-visible { outline-color: var(--lp-focus); }
 @media (max-width: 600px) {
