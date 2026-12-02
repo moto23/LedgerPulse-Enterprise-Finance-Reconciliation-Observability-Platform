@@ -1,9 +1,35 @@
 const MAX_BODY_BYTES = 3 * 1024 * 1024;
 const requestHeaders = ['accept', 'content-type', 'cookie', 'origin', 'x-csrf-token', 'idempotency-key'];
 const responseHeaders = ['content-type', 'content-disposition', 'retry-after'];
+const privateCacheHeaders = {
+  'Cache-Control': 'private, no-store',
+  'CDN-Cache-Control': 'no-store',
+  'Vercel-CDN-Cache-Control': 'no-store',
+};
 
-function problem(status, message) {
-  return Response.json({ message }, { status, headers: { 'Cache-Control': 'no-store' } });
+function problem(status, message, headers = {}) {
+  return Response.json({ message }, { status, headers: { ...privateCacheHeaders, ...headers } });
+}
+
+async function readiness(upstream, signal) {
+  upstream.pathname = '/healthz';
+  upstream.search = '';
+  try {
+    const response = await fetch(upstream, {
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+    });
+    if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+      const health = await response.json();
+      if (health.status === 'UP') return new Response(null, { status: 204, headers: privateCacheHeaders });
+    } else {
+      await response.body?.cancel();
+    }
+  } catch {
+    // The instance can be booting, or Render can be serving its wake page.
+  }
+  return problem(503, 'The demo backend is starting.', { 'Retry-After': '5' });
 }
 
 export default {
@@ -28,6 +54,10 @@ export default {
     upstream.pathname = incoming.pathname === '/api/gateway' ? '/api/' + routed[0] : incoming.pathname;
     incoming.searchParams.delete('__ledgerpulse_route');
     if (!upstream.pathname.startsWith('/api/')) return problem(404, 'Unknown endpoint.');
+    if (upstream.pathname === '/api/readiness') {
+      if (request.method !== 'GET') return problem(405, 'Readiness requires GET.');
+      return readiness(upstream, request.signal);
+    }
     upstream.search = incoming.search;
     const headers = new Headers();
     for (const name of requestHeaders) {
@@ -58,7 +88,7 @@ export default {
       return problem(status, status === 429 ? 'Request limit reached. Try again shortly.'
         : status === 503 ? 'The demo backend is starting or unavailable.' : 'The gateway rejected the request.');
     }
-    const returned = new Headers({ 'Cache-Control': 'no-store' });
+    const returned = new Headers(privateCacheHeaders);
     for (const name of responseHeaders) {
       const value = response.headers.get(name);
       if (value !== null) returned.set(name, value);

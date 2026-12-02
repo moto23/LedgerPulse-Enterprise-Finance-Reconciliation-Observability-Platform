@@ -60,9 +60,10 @@ def run(base):
     previous_case = None
     for scenario in ("DUPLICATE_PAYMENT", "DUPLICATE_REFUND", "MISSING_SETTLEMENT"):
         started = time.monotonic()
-        client = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy))
-        )
+        cookies = http.cookiejar.CookieJar(policy)
+        client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies))
+        call(client, base, "/api/auth/demo-attempt", 204)
+        attempt = next(cookie for cookie in cookies if cookie.name == "LEDGERPULSE_DEMO_ATTEMPT")
         csrf, response = call(client, base, "/api/auth/csrf", 200)
         cookie = response.get("Set-Cookie", "").lower()
         if not all(flag in cookie for flag in ("secure", "httponly", "samesite=lax")):
@@ -73,6 +74,15 @@ def run(base):
                        headers={csrf["headerName"]: csrf["token"]})
         if demo["role"] != "ANALYST":
             raise AssertionError("Demo principal must be an analyst")
+        if previous_case is None:
+            retry_cookies = http.cookiejar.CookieJar(policy)
+            retry_cookies.set_cookie(attempt)
+            retry = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(retry_cookies))
+            retry_csrf, _ = call(retry, base, "/api/auth/csrf", 200)
+            resumed, _ = call(retry, base, "/api/auth/demo", 201, method="POST",
+                              headers={retry_csrf["headerName"]: retry_csrf["token"]})
+            if resumed["workspaceId"] != demo["workspaceId"]:
+                raise AssertionError("Lost-response replay allocated a second workspace")
         if previous_case:
             call(client, base, f"/api/cases/{previous_case}", 404)
         csrf, _ = call(client, base, "/api/auth/csrf", 200)

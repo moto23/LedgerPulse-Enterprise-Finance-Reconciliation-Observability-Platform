@@ -7,14 +7,16 @@ import './landing.css';
 
 const repository = 'https://github.com/moto23/LedgerPulse-Enterprise-Finance-Reconciliation-Observability-Platform';
 
-export default function LandingPage({ session, busy, error, onLaunch }: {
+export default function LandingPage({ session, busy, starting, error, onLaunch }: {
   session: UserSession | null;
   busy: boolean;
+  starting: boolean;
   error: string;
   onLaunch: (scenario: ShowcaseScenario) => void;
 }) {
   const [scenario, setScenario] = useState<ShowcaseScenario>('DUPLICATE_PAYMENT');
-  const action = busy ? 'Opening workspace…' : session ? 'Resume workspace' : 'Launch interactive demo';
+  const action = starting ? 'Starting demo backend…' : busy ? 'Opening workspace…'
+    : session ? 'Resume workspace' : 'Launch interactive demo';
   const signIn = session ? '/studio/cases' : '/sign-in';
   const launch = (compact = false) => (
     <button type="button" className="lp-public-cta" onClick={() => onLaunch(scenario)} disabled={busy}>
@@ -40,11 +42,13 @@ export default function LandingPage({ session, busy, error, onLaunch }: {
           <p>Reconcile ledgers, investigate payment, refund and settlement exceptions, and review synthetic corrections.</p>
         </div>
         <div className="lp-public-launch">{launch()}</div>
-        <div className="lp-public-demo-status" role="status">{error}</div>
+        <div className="lp-public-demo-status" role="status">
+          {starting ? 'The demo is waking up. You can explore the scenarios while it starts.' : error}
+        </div>
         <PaymentReplay scenario={scenario} onScenario={setScenario} />
         <div className="lp-preview-launch">
           <button type="button" className="lp-public-cta" disabled={busy} onClick={() => onLaunch(scenario)}>
-            {busy ? 'Opening workspace…' : 'Open scenario in studio'}<ArrowRight size={16} aria-hidden="true" />
+            {busy ? action : 'Open scenario in studio'}<ArrowRight size={16} aria-hidden="true" />
           </button>
           <span>{showcase[scenario].title}</span>
         </div>

@@ -17,12 +17,14 @@ FROM eclipse-temurin:21-jre@sha256:6685f53f44eb3e4878625c6995e05384066e9d400df2e
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends nginx \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' nginx)" ge 1.28.3-2ubuntu1.13 \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 10001 -g 10001 /app/.ledgerpulse-artifacts /app/nginx
 COPY --from=backend /build/target/billing-reconciliation-demo-0.1.0.jar /app/app.jar
 COPY --from=frontend /build/dist/ /usr/share/nginx/html/
 COPY frontend/nginx.conf /app/site-template.conf
-COPY deploy/render/nginx.conf deploy/render/start.sh /app/
+COPY frontend/nginx-runtime.conf /app/nginx.conf
+COPY deploy/render/start.sh /app/start.sh
 ENV SPRING_PROFILES_ACTIVE=public SERVER_ADDRESS=127.0.0.1 SERVER_PORT=8081
 USER 10001:10001
 EXPOSE 8080

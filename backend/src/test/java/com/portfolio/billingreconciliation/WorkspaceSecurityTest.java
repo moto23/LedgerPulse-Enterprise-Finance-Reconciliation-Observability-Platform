@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -97,6 +98,28 @@ class WorkspaceSecurityTest extends ApiAuthFixture {
         JsonNode audit = read(mvc.perform(manager.request(get("/api/audit-logs"))).andExpect(status().isOk()));
         assertThat(audit.findValuesAsText("actor")).contains("analyst", "ops-lead").doesNotContain("forged");
         assertThat(audit.findValuesAsText("action")).contains("IMPORT_COMPLETED", "RECONCILIATION_COMPLETED");
+    }
+
+    @Test
+    void retriesAnUnacknowledgedDemoWithoutAllocatingAnotherWorkspace() throws Exception {
+        var prepared = mvc.perform(get("/api/auth/demo-attempt")).andExpect(status().isNoContent())
+                .andReturn().getResponse();
+        String cookieHeader = prepared.getHeader("Set-Cookie");
+        assertThat(cookieHeader).contains("HttpOnly", "SameSite=Lax", "Path=/api/auth");
+        String name = "LEDGERPULSE_DEMO_ATTEMPT";
+        var attempt = new Cookie(name, cookieHeader.substring(name.length() + 1).split(";", 2)[0]);
+        var first = csrf(mvc, new MockHttpSession());
+        var firstResponse = mvc.perform(first.request(post("/api/auth/demo")).cookie(attempt))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        assertThat(firstResponse.getHeader("Set-Cookie")).contains("Max-Age=0");
+        String workspaceId = json.readTree(firstResponse.getContentAsString()).get("workspaceId").asText();
+
+        // Simulate losing the response and the original session, while retaining the attempt cookie.
+        var retry = csrf(mvc, new MockHttpSession());
+        mvc.perform(post("/api/auth/demo").session(retry.session()).cookie(attempt)).andExpect(status().isForbidden());
+        mvc.perform(retry.request(post("/api/auth/demo")).cookie(attempt)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.workspaceId").value(workspaceId))
+                .andExpect(jsonPath("$.role").value("ANALYST"));
     }
 
     @Test

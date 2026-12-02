@@ -35,7 +35,9 @@ test('preserves an authenticated write and forwards separate session cookies', a
     body: '{"seed":42}',
   }));
   assert.equal(response.status, 201);
-  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.equal(response.headers.get('vercel-cdn-cache-control'), 'no-store');
+  assert.equal(response.headers.get('cdn-cache-control'), 'no-store');
   assert.equal(response.headers.getSetCookie().length, 2);
   assert.match(response.headers.getSetCookie()[0], /Secure; HttpOnly; SameSite=Lax/);
   assert.deepEqual(await response.json(), { role: 'ANALYST' });
@@ -59,5 +61,28 @@ test('rejects foreign origins, non-API paths and over-limit uploads locally', as
   const oversized = new Request(origin + '/api/imports/orders', { method: 'POST', body: 'x'.repeat(3 * 1024 * 1024 + 1) });
   for (const [request, expected] of [[foreign, 403], [badPath, 404], [oversized, 413]]) {
     assert.equal((await gateway.fetch(request)).status, expected);
+  }
+});
+
+test('checks Render readiness without forwarding browser credentials or following wake redirects', async () => {
+  const request = new Request(origin + '/api/gateway?__ledgerpulse_route=readiness', {
+    headers: { Cookie: 'JSESSIONID=sample', 'X-CSRF-TOKEN': 'sample' },
+  });
+  for (const [body, type, expected] of [
+    ['<html>Starting</html>', 'text/html', 503],
+    ['{"status":"DOWN"}', 'application/json', 503],
+    ['{"status":"UP"}', 'application/json', 204],
+  ]) {
+    globalThis.fetch = async (url, upstream) => {
+      assert.equal(url.href, backend + '/healthz');
+      assert.equal(new Headers(upstream.headers).get('cookie'), null);
+      assert.equal(new Headers(upstream.headers).get('x-ledgerpulse-gateway'), null);
+      assert.equal(upstream.redirect, 'manual');
+      return new Response(body, { headers: { 'Content-Type': type } });
+    };
+    const response = await gateway.fetch(request);
+    assert.equal(response.status, expected);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.equal(response.headers.get('retry-after'), expected === 503 ? '5' : null);
   }
 });

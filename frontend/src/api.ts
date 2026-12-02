@@ -173,8 +173,26 @@ export async function signIn(username: string, password: string): Promise<UserSe
   return request('/api/auth/me');
 }
 
-export function startDemo(signal?: AbortSignal): Promise<UserSession> {
+export async function startDemo(signal?: AbortSignal): Promise<UserSession> {
+  await request('/api/auth/demo-attempt', { signal });
   return request('/api/auth/demo', { method: 'POST', signal });
+}
+
+export async function waitForDemoBackend(): Promise<void> {
+  const deadline = AbortSignal.timeout(270_000);
+  while (!deadline.aborted) {
+    try {
+      const response = await fetch('/api/readiness', { signal: deadline, cache: 'no-store' });
+      if (response.status === 204) return;
+      if (![429, 502, 503, 504].includes(response.status)) {
+        throw new ApiError('The demo backend is unavailable.', response.status);
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+    }
+    if (!deadline.aborted) await new Promise(resolve => setTimeout(resolve, 5_000));
+  }
+  throw new ApiError('The demo is still starting. Try again shortly.', 503);
 }
 
 export function signOut(): Promise<void> {

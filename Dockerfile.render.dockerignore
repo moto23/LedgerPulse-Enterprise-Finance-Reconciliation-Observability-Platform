@@ -11,9 +11,9 @@
 !frontend/tsconfig*.json
 !frontend/vite.config.ts
 !frontend/nginx.conf
+!frontend/nginx-runtime.conf
 !frontend/src/
 !frontend/src/**
 !deploy/
 !deploy/render/
-!deploy/render/nginx.conf
 !deploy/render/start.sh

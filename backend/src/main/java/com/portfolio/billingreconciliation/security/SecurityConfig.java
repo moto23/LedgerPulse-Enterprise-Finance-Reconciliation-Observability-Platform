@@ -76,7 +76,8 @@ class SecurityConfig {
                         .authenticationEntryPoint((request, response, failure) -> response.setStatus(401)))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/auth/csrf", "/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/csrf", "/api/auth/demo-attempt",
+                                "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/demo").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/resolutions/*/approve", "/api/resolutions/*/reject",
                                 "/api/resolutions/*/execute").hasRole("MANAGER")

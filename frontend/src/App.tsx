@@ -44,6 +44,7 @@ import {
   runReconciliation,
   updateException,
   uploadCsv,
+  waitForDemoBackend,
   getCurrentUser,
   signIn,
   signOut,
@@ -107,6 +108,7 @@ export default function App() {
   const [user, setUser] = useState<UserSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [startingBackend, setStartingBackend] = useState(false);
   const [message, setMessage] = useState('');
   const [demoMessage, setDemoMessage] = useState('');
   const sessionChange = useRef(false);
@@ -121,7 +123,7 @@ export default function App() {
     const controller = new AbortController();
     const current = sessionVersion.current;
     const isCurrent = () => !controller.signal.aborted && current === sessionVersion.current;
-    getCurrentUser(AbortSignal.any([controller.signal, AbortSignal.timeout(SPLIT_DEPLOYMENT ? 275_000 : 12_000)]))
+    getCurrentUser(AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
       .then(session => { if (isCurrent()) setUser(session); })
       .catch((error: Error) => { if (isCurrent()) setMessage(error.message); })
       .finally(() => { if (isCurrent()) setLoading(false); });
@@ -158,7 +160,7 @@ export default function App() {
       if (launchFromLanding) {
         const status = error instanceof ApiError ? error.status : null;
         setDemoMessage(status === 429 ? 'Demo capacity has been reached. Try again later.'
-          : status === 503 ? 'The isolated demo is currently unavailable.'
+          : status === 503 ? (SPLIT_DEPLOYMENT && error instanceof ApiError ? error.message : 'The isolated demo is currently unavailable.')
           : 'Could not open the demo. Check your connection and try again.');
       } else setMessage((error as Error).message);
     } finally {
@@ -169,11 +171,21 @@ export default function App() {
   }
 
   function launchDemo(scenario: ShowcaseScenario) {
-    void changeSession(async () => {
-      const signal = AbortSignal.timeout(SPLIT_DEPLOYMENT ? 275_000 : 30_000);
-      // A previous launch may have completed even if its response never reached the page.
-      return await getCurrentUser(signal) ?? await startDemo(signal);
-    }, scenario);
+    void changeSession(prepareDemoSession, scenario);
+  }
+
+  async function prepareDemoSession() {
+    if (SPLIT_DEPLOYMENT) {
+      setStartingBackend(true);
+      try {
+        await waitForDemoBackend();
+      } finally {
+        setStartingBackend(false);
+      }
+    }
+    const signal = AbortSignal.timeout(30_000);
+    // Recover an acknowledged session first. The attempt cookie covers a lost acknowledgment.
+    return await getCurrentUser(signal) ?? await startDemo(signal);
   }
 
   function handleSignIn(event: FormEvent<HTMLFormElement>) {
@@ -183,7 +195,7 @@ export default function App() {
   }
 
   if (pathname === '/') {
-    return <LandingPage session={user} busy={busy} error={demoMessage} onLaunch={launchDemo} />;
+    return <LandingPage session={user} busy={busy} starting={startingBackend} error={demoMessage} onLaunch={launchDemo} />;
   }
 
   if (user) {
@@ -206,8 +218,8 @@ export default function App() {
             <label>Password <input name="password" type="password" autoComplete="current-password" required /></label>
             <button className="lp-primary" disabled={busy}>Sign in</button>
           </form>
-          <button onClick={() => changeSession(() => startDemo())} disabled={busy}>
-            Start isolated demo
+          <button onClick={() => changeSession(prepareDemoSession)} disabled={busy}>
+            {startingBackend ? 'Starting demo backend…' : 'Start isolated demo'}
           </button>
         </>
       )}
