@@ -8,7 +8,7 @@ The public deployment uses **offline fixture AI**, **ephemeral local report stor
 
 The public site uses Vercel Hobby, Render Free and Neon Free. The landing page loads independently of the backend, which can sleep and wake when a visitor launches the demo. The public deployment has three demo slots. A new admission can reclaim an expired workspace after its grace period. [Open LedgerPulse](https://ledgerpulse-v2.vercel.app) · [Deployment, rollback and shutdown](docs/deployment.md)
 
-Invited analysts can create a personal workspace, sign in with their email, edit their display name and change their password. Remembered devices last up to 30 days. Email addresses remain unverified and email recovery is unavailable. Guests can still launch the isolated demo. [Account access and session security](docs/security.md#invite-only-accounts-and-persistent-access)
+Visitors can create a personal analyst workspace while a sign-up slot is available. They can sign in with their email, edit their display name and change their password. Remembered devices last up to 30 days. Email addresses remain unverified and email recovery is unavailable. Guests can still launch the isolated demo. [Account access and session security](docs/security.md#public-accounts-and-persistent-access)
 
 ## Problem
 
@@ -88,7 +88,7 @@ React operations dashboard <-- REST API / CSV export
 
 ## Screenshots
 
-- Hosted account access [desktop](docs/design/authentication/sign-in-1440.png) and [mobile](docs/design/authentication/sign-in-390.png), plus the [studio profile](docs/design/authentication/profile-1440.png) and [Operations profile](docs/design/authentication/operations-profile-390.png)
+- Hosted account access [desktop](docs/design/authentication/sign-in-1440.png), [mobile](docs/design/authentication/sign-in-390.png) and [create account](docs/design/authentication/create-account-390.png), plus the [studio profile](docs/design/authentication/profile-1440.png) and [Operations profile](docs/design/authentication/operations-profile-390.png)
 - Hosted [transaction graph](docs/design/post-deployment/hosted-case-graph-1440.png), [desktop Operations](docs/design/post-deployment/operations-1440.png) and [mobile Operations](docs/design/post-deployment/operations-390.png)
 - [Public showcase desktop](docs/design/phase-3c-4/landing-1440.png) and [mobile](docs/design/phase-3c-4/landing-390.png)
 - [Resolution Sandbox](docs/design/phase-3c-4/sandbox-1440.png), [independent approval](docs/design/phase-3c-4/approval-390.png) and [case activity](docs/design/phase-3c-4/activity-1440.png)
