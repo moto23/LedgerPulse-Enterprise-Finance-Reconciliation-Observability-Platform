@@ -2,7 +2,9 @@ name: Linux release verification
 
 on:
   push:
-    branches: ["feature/ledgerpulse-v2"]
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:

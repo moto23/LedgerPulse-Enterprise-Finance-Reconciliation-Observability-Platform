@@ -8,7 +8,7 @@ The public deployment uses **offline fixture AI**, **ephemeral local report stor
 
 The public site uses Vercel Hobby, Render Free and Neon Free. The landing page loads independently of the backend, which can sleep and wake when a visitor launches the demo. The public deployment has three demo slots. A new admission can reclaim an expired workspace after its grace period. [Open LedgerPulse](https://ledgerpulse-v2.vercel.app) · [Deployment, rollback and shutdown](docs/deployment.md)
 
-Visitors can create a personal analyst workspace while a sign-up slot is available. They can sign in with their email, edit their display name and change their password. Remembered devices last up to 30 days. Email addresses remain unverified and email recovery is unavailable. Guests can still launch the isolated demo. [Account access and session security](docs/security.md#public-accounts-and-persistent-access)
+The public deployment has two personal analyst workspace slots. Registered analysts can sign in with their email, edit their display name and change their password. Remembered devices last up to 30 days. Email addresses remain unverified and email recovery is unavailable. Guests can still launch the isolated demo. [Account access and session security](docs/security.md#public-accounts-and-persistent-access)
 
 ## Problem
 

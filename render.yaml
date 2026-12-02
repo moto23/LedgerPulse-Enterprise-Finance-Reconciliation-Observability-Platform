@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     region: oregon
-    branch: feature/ledgerpulse-v2
+    branch: main
     dockerfilePath: ./Dockerfile.render
     dockerContext: .
     autoDeployTrigger: "off"
